@@ -34,6 +34,12 @@ V166 überträgt die Beleuchtungsverfahren auf den Live-Pfad. Er unterscheidet s
 
 Live166.log enthält Punkte, Spots, HUD-Lichter und Proben. Die Zahlen hängen vom Ort ab. Welt 356 bezeichnet die GPU-Übergabe des Gitters, 352 den CPU-Rückfall und 0 einen Frame ohne Gitter. Für die Lichtberechnung wird zusätzlich eine CPU-Kopie gelesen. Der 4K-Rückweg läuft weiterhin über den Hauptspeicher. Die GPU-Zeit umfasst nur einen Teil der Gesamtdauer. Im Spielprotokoll edpt_compositor_v75.log auf V166 light=1 und panelDraws=6 achten.
 
+## V166C – schnellerer Worker
+
+predict166.cmd erzeugt predict166.dll für den Worker. Die DLL berechnet die erwarteten Lichtbeiträge und findet leuchtende Oberflächen. Auflösung, Lichtlisten, Jitter, Schattenstrahlen, vier Durchgänge und Ray Reconstruction bleiben unverändert. Ohne DLL oder mit EDPT_REFERENCE_LIGHTS=1 wird der Python-Pfad verwendet. Für einen direkten Vergleich nach check.cmd den Befehl python -B compare166.py ausführen. Beim Replay werden die 4K-Ausgaben mit Gitter vor dem nativen HUD als FrameSHA protokolliert.
+
+Live166.log enthält Mittelwerte pro Berichtsintervall. Licht ist die CPU-Aufbereitung. Renderaufruf enthält die GPU-Zeit und die Rückgabe des Bildes. Worker umfasst beides sowie die Vorbereitung der Kamera. Der Zeitbedarf des Spiels vor der Anfrage und nach der Antwort kommt hinzu.
+
 ## Lokale Tests
 
 Die Quellversion benötigt dieselben lokalen Abhängigkeiten wie V165 und für den Decodervergleich V147. Zuerst python fixture166.py, dann neural.cmd, incremental.cmd und check.cmd ausführen. Die Fixture nutzt die lokale V140-Aufnahme 16544_37366_4556296. Danach python -B sync.py --test --scene hangar und python -B rollbacktest.py starten. Nach eigenem DLL-Bau den Hash in wechsel.py prüfen. Die lokale Vorschau zeigt das Replay vor dem nativen HUD und der finalen Farbwiedergabe. Die Git-Version enthält keine Aufnahmen, Spielressourcen oder kompilierten Dateien.

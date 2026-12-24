@@ -1,7 +1,20 @@
 """V147 light extraction, fitting and tile lists for a single live frame."""
 import numpy as np
 import struct
+import ctypes
+import os
 from pathlib import Path
+_predict=None
+_native_path=Path(__file__).resolve().with_name("predict166.dll")
+if _native_path.exists() and not os.getenv("EDPT_REFERENCE_LIGHTS"):
+    _native=ctypes.CDLL(str(_native_path))
+    _emitting=_native.emitting166
+    _emitting.argtypes=[ctypes.c_void_p,ctypes.c_void_p]
+    _emitting.restype=ctypes.c_int
+    _predict=_native.predict166
+    _predict.argtypes=[ctypes.c_void_p]*6
+    _predict.restype=None
+
 SURFACE=796+3840*2160*4
 INPUT=SURFACE+2560*1440*28+8
 OUTPUT=INPUT+2097152
@@ -37,27 +50,36 @@ def estimate(lights,lists,fov,depth,normal,e,base):
     n=normal[:,:,1:].astype('f')
     n[(p*n).sum(2)>0]*=-1
     predicted=np.zeros_like(e)
-    for k,ids in enumerate(lists):
-        if not len(ids):continue
-        row,col=divmod(k,32)
-        s=np.s_[row*H//18:(row+1)*H//18,col*W//32:(col+1)*W//32]
-        lo=p[s].min((0,1))
-        hi=p[s].max((0,1))
-        bound=np.maximum(0,np.maximum(lo-lights[ids,:3],lights[ids,:3]-hi))
-        for j in ids[(bound**2).sum(1)<lights[ids,3]**2]:
-            src=lights[j]
-            delta=src[:3]-p[s]
-            dist2=np.einsum('ijk,ijk->ij',delta,delta)
-            inside=dist2<src[3]**2
-            if not inside.any():continue
-            q=np.maximum(.0001,dist2[inside])
-            cosine=np.maximum(0,(delta[inside]*n[s][inside]).sum(1)/np.sqrt(q))
-            weight=cosine*(1-(q/src[3]**2)**2)**2/np.maximum(q,max(.0001,src[7]**2))
-            if src[11]>0:
-                alignment=-(delta[inside]*src[8:11]).sum(1)/np.sqrt(q)
-                blend=np.clip((alignment-src[11])/(1-src[11]),0,1)
-                weight*=blend*blend*(3-2*blend)
-            predicted[s][inside]+=weight[:,None]*src[4:7]
+    if _predict is not None and (H,W)==(180,320) and predicted.dtype==np.float64:
+        ids=np.concatenate(lists).astype(np.int32)
+        offsets=np.empty(577,np.int32)
+        offsets[0]=0
+        np.cumsum([len(x) for x in lists],out=offsets[1:])
+        arrays=(np.ascontiguousarray(p),np.ascontiguousarray(n),
+                np.ascontiguousarray(lights,dtype=np.float32),ids,offsets,predicted)
+        _predict(*(a.ctypes.data for a in arrays))
+    else:
+        for k,ids in enumerate(lists):
+            if not len(ids):continue
+            row,col=divmod(k,32)
+            s=np.s_[row*H//18:(row+1)*H//18,col*W//32:(col+1)*W//32]
+            lo=p[s].min((0,1))
+            hi=p[s].max((0,1))
+            bound=np.maximum(0,np.maximum(lo-lights[ids,:3],lights[ids,:3]-hi))
+            for j in ids[(bound**2).sum(1)<lights[ids,3]**2]:
+                src=lights[j]
+                delta=src[:3]-p[s]
+                dist2=np.einsum('ijk,ijk->ij',delta,delta)
+                inside=dist2<src[3]**2
+                if not inside.any():continue
+                q=np.maximum(.0001,dist2[inside])
+                cosine=np.maximum(0,(delta[inside]*n[s][inside]).sum(1)/np.sqrt(q))
+                weight=cosine*(1-(q/src[3]**2)**2)**2/np.maximum(q,max(.0001,src[7]**2))
+                if src[11]>0:
+                    alignment=-(delta[inside]*src[8:11]).sum(1)/np.sqrt(q)
+                    blend=np.clip((alignment-src[11])/(1-src[11]),0,1)
+                    weight*=blend*blend*(3-2*blend)
+                predicted[s][inside]+=weight[:,None]*src[4:7]
     pred=(predicted*base).mean(2)
     obs=e.mean(2)
     ok=(pred>1)&(obs>.0001)&(obs<5)&(depth>0)
@@ -111,7 +133,11 @@ def decode(raw):
 def emitters(surface,fov):
     # V147 image sectors and logarithmic depth bands, projected pixel area.
     table=np.zeros((49,4),'<f4')
-    idx=np.flatnonzero(surface[:,:,4].ravel())
+    if _predict is not None and surface.flags.c_contiguous and surface.shape==(1440,2560,6) and surface.dtype==np.uint32:
+        indices=np.empty(2560*1440,np.int32)
+        idx=indices[:_emitting(surface.ctypes.data,indices.ctypes.data)].astype(np.intp)
+    else:
+        idx=np.flatnonzero(surface[:,:,4].ravel())
     if not len(idx):return table.tobytes()
     code=surface.reshape(-1,6)[idx,4]
     e=((code[:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,None]
@@ -171,6 +197,8 @@ def instruments(hud,depth,fov):
         table[2+j*2,:3]=power
     return table.tobytes()
 
+_hud_y=((np.arange(270)+.5)*1440/270).astype(int)[:,None]
+_hud_x=((np.arange(480)+.5)*2560/480).astype(int)
 def spill(mem,surface,fov):
     if not struct.unpack_from('<I',mem,HUD)[0]:return bytes(528)
     from PIL import Image,ImageFilter
@@ -181,8 +209,7 @@ def spill(mem,surface,fov):
     smooth=np.asarray(level.filter(ImageFilter.BoxBlur(2)),dtype='f')
     mask=((np.asarray(level,dtype='f')>smooth+9)&(peak>.004))|(peak>.075)
     color=np.rint(255*np.clip(d*9,0,1)**(1/2.2)).astype('u1')
-    y,x=np.indices((270,480))
-    depth=surface[((y+.5)*1440/270).astype(int),((x+.5)*2560/480).astype(int),0].view('f4')
+    depth=surface[_hud_y,_hud_x,0].view('f4')
     return instruments((color,mask),depth,fov)
 
 def prepare(mem,cam,fixture=None):
@@ -230,7 +257,7 @@ def prepare(mem,cam,fixture=None):
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(emitters(surface,fov))
     struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
-    packet=sources+hud+fit(e)+pack(np.vstack([points,spots]),[np.r_[a,b+len(points)] for a,b in zip(lists,cones)])
+    packet=sources+hud+fit(e)+pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet

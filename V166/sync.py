@@ -63,6 +63,9 @@ def main():
    g.mapped103=True
    r.draw(run.camera94(),depth=a.depth,history=False)
    print('Bildkanal aktiv | V16.6 bereit. Im Cockpit F10, dann F11.',flush=True)
+   print("Lichtberechnung", "C++" if lights166._predict else "Python", flush=True)
+   timings=[]
+   replay=[]
    last=0;count=0;requests=0;err='';prev=struct.unpack_from('<Q',mem,16)[0];prior=None
    if a.test:
     import subprocess
@@ -72,12 +75,14 @@ def main():
     if a.test:
      if client.poll() is not None:
       if client.returncode:raise RuntimeError('Testclient '+str(client.returncode))
+      if replay:print('Replay median ms (lights, render, worker, GPU)',np.median(replay,axis=0)*1000)
       print('IPC replay passed',flush=True)
       return
      if time.monotonic()>deadline:
       client.kill();client.wait();raise TimeoutError('Testclient')
     state=wait(go,100)
     if state==0:
+     received=time.perf_counter()
      requests+=1
      token=mem[:8]
      try:
@@ -91,13 +96,22 @@ def main():
       profile,illum=light.sample(None)
       if profile!=r.name:
        prior=None; r.switch(profile)
+      t0=time.perf_counter()
       info166=lights166.prepare(mem,cam,fixture166)
+      t1=time.perf_counter()
       r.draw(cam,depth=a.depth,history=prior==(key,f-1),illum=illum)
       prior=(key,f)
       if token!=mem[:8]:continue
       if not g.hit&1:
        raise ValueError('Keine Geometrie im Bild')
       struct.pack_into('<I',mem,24,a.scale);count+=1;err=''
+      t2=time.perf_counter()
+      row=(t1-t0,t2-t1,t2-received,g.ms/1000)
+      timings.append(row)
+      if a.test and g.hit>>1:
+       import hashlib
+       replay.append(row)
+       print('FrameSHA',hashlib.sha256(memoryview(mem)[792:792+N]).hexdigest())
      except (ValueError,ArithmeticError,struct.error) as exc:
       struct.pack_into('<I',mem,24,0);err=str(exc)
      if token==mem[:8]:
@@ -117,7 +131,11 @@ def main():
       if len(exterior):
        peak=exterior.max(axis=1)
        stats=f'Schwarz {np.mean(peak==0):.1%} Dunkel {np.mean(peak<=8):.1%} Median {np.median(peak):.0f} n={len(peak)}'
-     line=f'{time.ctime()} {msg} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | {info166} | Welt {int.from_bytes(mem[792+N:796+N],"little")} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} | GPU {r.gpu.ms:.2f} ms {err}'
+     line=f'{time.ctime()} {msg} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | {info166} | Welt {int.from_bytes(mem[792+N:796+N],"little")} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} {err}'
+     if timings:
+      prep,draw,total,gpu=np.mean(timings,axis=0)*1000
+      line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms'
+      timings.clear()
      print(line,flush=True)
      with open('Test166.log' if a.test else 'Live166.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
