@@ -1,0 +1,462 @@
+#ifndef EDPT_SCALE
+#define EDPT_SCALE 1
+#endif
+RaytracingAccelerationStructure scene:register(t0);
+ByteAddressBuffer vertices:register(t1), decoded:register(t2);
+RWByteAddressBuffer pixels:register(u0);
+cbuffer Camera:register(b0){float3 center;float span;uint mode,externalCamera,infiniteFar,padding; float4 ax,ay,nearH,farH,sunDir,sunRGB,fx,oldX,oldY,oldNear,oldFar;}
+struct Mat {uint rid;float3 diffuse,f0;float r;float2 xy,extra;float alpha;float3 E;};
+
+float4 fetch(uint4 m,int2 p){
+ int2 dim=int2(m.yz);uint2 a=(p+dim)%dim;
+ uint t=decoded.Load(m.x+4*(a.y*m.y+a.x));
+ float4 v=float4(t&255,(t>>8)&255,(t>>16)&255,t>>24)/255.;
+ if(m.w)v.rgb=lerp(v.rgb/12.92,pow((v.rgb+.055)/1.055,2.4),step(.04045,v.rgb));
+ return v;
+}
+float4 sample108(uint4 m,float2 uv){
+ float2 p=frac(uv)*float2(m.yz)-.5,f=frac(p);
+ int2 a=int2(floor(p));
+ return lerp(lerp(fetch(m,a),fetch(m,a+int2(1,0)),f.x),
+             lerp(fetch(m,a+int2(0,1)),fetch(m,a+1),f.x),f.y);
+}
+float4 sampleMap(uint table,uint slot,float2 uv){
+ uint4 m=decoded.Load4(table+16+slot*16);
+ return sample108(m,uv);
+}
+// Project local DXR hits into the V147 material capture, never the lit frame.
+float3 unpack150(uint c){return float3(c&255,(c>>8)&255,(c>>16)&255)/255.;}
+bool material150(float3 p,float3 face,float3 d,inout Mat m,inout float3 n){
+ uint addr=decoded.Load(4008);
+ float4 cam=asfloat(decoded.Load4(addr));
+ float3x3 R=float3x3(asfloat(decoded.Load3(addr+16)),asfloat(decoded.Load3(addr+32)),asfloat(decoded.Load3(addr+48)));
+ float3 v=mul(R,p-cam.xyz);
+ if(v.z<=.025||v.z>=9)return false;
+ float2 xy=float2(1920,1080)+float2(v.x,-v.y)*cam.w/v.z;
+ if(any(xy<0)||any(xy>=float2(3840,2160)))return false;
+ uint4 a=decoded.Load4(addr+64+16*(uint(xy.x)+3840*uint(xy.y)));
+ if(abs(asfloat(a.w)*v.z/.025-1)>.003)return false;
+ float2 u=float2((a.x>>10)&1023,(a.x>>20)&1023)/1023.-.5;
+ float r=dot(u,u);
+ float3 mapped=normalize(mul(float3(u*sqrt(max(0,16-64*r)),8*r-1),R));
+ if(dot(mapped,face)<.35||dot(mapped,d)>=0)return false;
+ // Reduce confidence in captured material parameters at the frustum edge.
+ float2 border=min(xy,float2(3840,2160)-xy);
+ float confidence=smoothstep(0,128,min(border.x,border.y));
+ m.diffuse=lerp(m.diffuse,unpack150(a.y),confidence);
+ m.f0=lerp(m.f0,unpack150(a.z),confidence);
+ m.r=lerp(m.r,max(.025,(a.x&1023)/1023.),confidence);
+ n=normalize(lerp(n,mapped,confidence));
+ return true;
+}
+float2 pairUV(uint3 at,float3 w){
+ return w.x*asfloat(decoded.Load2(at.x))+w.y*asfloat(decoded.Load2(at.y))+w.z*asfloat(decoded.Load2(at.z));
+}
+Mat evaluate(uint table,float2 uv,float2 detail,float2 mask){
+ Mat m=(Mat)0;m.alpha=1;m.rid=decoded.Load(table+4);
+ uint kind=decoded.Load(table);
+ float4 t=sampleMap(table,2,uv);
+ if(kind==4){
+   m.alpha=sampleMap(table,3,uv).g;
+   uint word=decoded.Load(table+12);
+   float3 color=(word&0x80000000u)?float3(word&255,(word>>8)&255,(word>>16)&255)/255.:t.rgb;
+   m.E=color*(500*asfloat(decoded.Load(table+192)))*m.alpha;
+   return m;
+ }
+ if(kind==1){
+   float metal=sampleMap(table,0,uv).r;
+   float4 gains=asfloat(decoded.Load4(table+240));
+   if(gains.w>0){
+     float2 duv=gains.w==1?uv:detail;
+     float scalar=sampleMap(table,3,duv).r;
+     t.a=saturate(t.a*gains.x+scalar*gains.y);
+     t.rgb=saturate(lerp(t.rgb,t.rgb*gains.z,scalar));
+     m.extra=sampleMap(table,4,duv).rg*2.007874-.999985;
+   }
+   m.diffuse=t.rgb*(1-metal);m.f0=lerp(.04,t.rgb,metal);
+   m.r=max(.001,t.a);
+   m.xy=sampleMap(table,1,uv).rg;
+ }else if(kind==2){
+   float4 d=sampleMap(table,1,detail);
+   float q=saturate(saturate(d.r*.422317207)*sampleMap(table,0,uv).r);
+   m.f0=lerp(saturate(t.rgb*(4-3*d.b)),.04,q);
+   m.r=max(.001,lerp(saturate(t.a+.5*(d.b-.5)),.9,q));
+   m.xy=sampleMap(table,3,uv).rg;
+ }else{
+   float4 d=sampleMap(table,9,detail),alt=sampleMap(table,4,uv);
+   float2 b=sampleMap(table,3,uv).ga;
+   float3 bits=step(.5,sampleMap(table,5,mask).rgb);
+   uint layer=bits.r?1:(bits.g?2:(bits.b?3:0));
+   float4 L=asfloat(decoded.Load4(table+176+layer*16));
+   float h=saturate(d.g+(2*t.g-1)*.053);
+   float k=saturate((h+.0265-.858262062)/.053);
+   if(2*k>.000020 && 2*k<=1.999980)alt.rgb=.04;
+   float3 B=saturate(lerp(L.rgb*b.x*(1+1.65*(d.b-1)),alt.rgb,k));
+   float R=saturate(lerp(1-(1-L.a)*(1-b.y)-.55*(d.b-.5),alt.a,k));
+   float q=saturate(saturate(d.r*.422317207)*t.r);
+   m.diffuse=lerp(B*(1-k),float3(.031446539,.02913644,.027491),q);
+   m.f0=lerp(lerp(.04,B,k),.04,q);
+   m.r=max(.001,lerp(R,.9,q));
+   m.xy=sampleMap(table,1,detail).rg;
+ }
+ m.xy=m.xy*2.007874-.999985;
+ return m;
+}
+float3 texel(uint4 m,int2 xy,bool srgb){
+ int2 size=int2(m.yz);
+ uint2 wrap=uint2((xy+size)%size);
+ uint v=decoded.Load(m.x+4*(wrap.y*m.y+wrap.x));
+ float3 c=float3(v&255,(v>>8)&255,(v>>16)&255)/255.;
+ if(!srgb)return c;
+ return lerp(c/12.92,pow((c+.055)/1.055,2.4),step(.04045,c));
+}
+float3 emission(uint instance,uint3 at,float2 b){
+ if(fx.x<=0)return 0;
+ uint table=36864+32*instance;
+ uint4 m=decoded.Load4(table);
+ if(m.x==0)return 0;
+ uint layer=(m.w==3 && fx.z>=0)?uint(fx.z):decoded.Load(table+28);
+ if(layer>=m.w)return 0;
+ m.x+=layer*4*m.y*m.z;
+ float3 factor=asfloat(decoded.Load3(table+16))*fx.x;
+ at+=36;
+ float2 uv=(1-b.x-b.y)*asfloat(decoded.Load2(at.x))+b.x*asfloat(decoded.Load2(at.y))+b.y*asfloat(decoded.Load2(at.z));
+ float2 pos=frac(uv)*float2(m.yz)-.5;
+ int2 a=int2(floor(pos));float2 f=frac(pos);
+ bool srgb=true;
+ 
+ return factor*lerp(lerp(texel(m,a,srgb),texel(m,a+int2(1,0),srgb),f.x),
+ lerp(texel(m,a+int2(0,1),srgb),texel(m,a+1,srgb),f.x),f.y);
+}
+// Private worker option in spare fx.w. No external scene ABI change.
+uint opts(){return (uint)fx.w;}
+bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n,out uint id,out float3 face,out Mat m,out float3 glow,bool shading,out float trans){
+ m=(Mat)0;glow=0;trans=1;p=n=face=0;id=0;
+ [loop] for(uint depth=0;depth<8 && startT<endT;depth++){
+  RayDesc ray={o,startT,d,endT};
+  RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+  q.TraceRayInline(scene,0,255,ray);
+  while(q.Proceed()){}
+  if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return false;
+  uint inst=q.CommittedInstanceIndex(),table=4096+256*inst;
+  bool panel=decoded.Load(table)==4;
+  if(!shading&&!panel)return true;
+  uint base=q.CommittedInstanceID()*4;
+  uint3 ids=vertices.Load3(base+8+12*vertices.Load(base)+q.CommittedPrimitiveIndex()*12);
+  uint3 at=decoded.Load(4*inst)+ids*60;
+  float2 b=q.CommittedTriangleBarycentrics();float3 w=float3(1-b.x-b.y,b);
+  m=evaluate(table,pairUV(at+36,w),pairUV(at+44,w),pairUV(at+52,w));
+  if(panel){
+   glow+=trans*m.E;trans*=1-m.alpha;
+   startT=q.CommittedRayT()+.00001;
+   if(trans<=0)return false;
+   continue;
+  }
+  glow+=trans*emission(inst,at,b);
+  id=9;p=o+q.CommittedRayT()*d;
+  uint3 ix=ids*12+base+8;
+  float3 a=asfloat(vertices.Load3(ix.x));
+  face=normalize(cross(asfloat(vertices.Load3(ix.y))-a,asfloat(vertices.Load3(ix.z))-a));
+  if(dot(face,d)>0)face=-face;
+  n=face;
+  float3 N=w.x*asfloat(decoded.Load3(at.x+12))+w.y*asfloat(decoded.Load3(at.y+12))+w.z*asfloat(decoded.Load3(at.z+12));
+  float3 T=w.x*asfloat(decoded.Load3(at.x+24))+w.y*asfloat(decoded.Load3(at.y+24))+w.z*asfloat(decoded.Load3(at.z+24));
+  if(dot(N,N)>1e-8){
+   N=normalize(N); T-=N*dot(T,N); T*=rsqrt(max(dot(T,T),1e-10));
+   float signT=asfloat(decoded.Load(decoded.Load(table+8)+4*ids.x));
+   N=N*sqrt(saturate(1-dot(m.xy,m.xy)))+T*m.xy.x+signT*cross(N,T)*m.xy.y;
+   if(dot(N,N)>1e-8 && any(m.extra!=0)){
+    N=normalize(N); T-=N*dot(T,N); T*=rsqrt(max(dot(T,T),1e-10));
+    N=N*sqrt(saturate(1-dot(m.extra,m.extra)))+T*m.extra.x+signT*cross(N,T)*m.extra.y;
+   }
+   if(dot(N,N)>1e-8){
+    N=normalize(N);if(dot(N,face)<0)N=-N;
+    if(dot(N,face)>.05&&dot(N,d)<0){n=N;id|=2;}
+   }
+  }
+  material150(p,face,d,m,n);
+  return true;
+ }
+ return false;
+}
+float visibility(float3 o,float3 d){
+ float3 p,n,f,e;uint j;Mat m;float tr;
+ return segment(o,d,.00005,span*6,p,n,j,f,m,e,false,tr)?0:tr;
+}
+float3 diffuseBounce(float3 p,float3 n,float3 face,uint seed,inout uint flags){
+ uint h=seed*747796405u+2891336453u;
+ h=((h>>((h>>28u)+4u))^h)*277803737u;
+ h=(h>>22u)^h;
+ float a=(h&65535)*.00009587379924;
+ float r=((h>>16)+.5)/65536.;
+ float3 t=normalize(cross(abs(n.z)<.9?float3(0,0,1):float3(0,1,0),n));
+ float3 d=sqrt(r)*(cos(a)*t+sin(a)*cross(n,t))+sqrt(1-r)*n;
+ if(dot(d,face)<=0)return 0;
+ float3 x,y,f,e;Mat m;float tr;uint j;
+ if(!segment(p+.0001*face,d,.00005,span*6,x,y,j,f,m,e,true,tr))return e;
+ flags|=32;
+ if(any(e>0))flags|=64;
+ float3 l=normalize(sunDir.xyz),tmp,tmp2;
+ float v=dot(l,f)>0?saturate(dot(l,y)):0;
+ if(v>0)v*=visibility(x+f*.0001,l);
+ return e+tr*m.diffuse*(.09+.35*v*sunRGB.rgb*sunRGB.w);
+}
+float3 schlick(float3 f0,float x){return f0+(1-f0)*pow(1-saturate(x),5);}
+float g1(float nv,float a2){return 2*nv/max(nv+sqrt(a2+(1-a2)*nv*nv),1e-6);}
+float3 brdf(Mat m,float3 n,float3 v,float3 l){
+ float nl=saturate(dot(n,l)),nv=max(dot(n,v),.0001);
+ if(nl<=0)return 0;
+ float3 h=normalize(v+l);
+ float nh=saturate(dot(n,h)),a2=pow(max(.025,m.r),4);
+ float f=nh*nh*(a2-1)+1;
+ // Finite angular source for direct illumination; avoid isolated point glints.
+ a2=max(a2,.00012);
+ f=nh*nh*(a2-1)+1;
+ float D=a2/(3.14159265*max(f*f,1e-14));
+ float3 F=schlick(m.f0,dot(v,h));
+ return ((1-F)*m.diffuse/3.14159265+D*g1(nv,a2)*g1(nl,a2)*F/(4*nv*nl))*nl;
+}
+#include "lighting.hlsli"
+float3 glossy(float3 p,float3 n,float3 f,float3 v,Mat m,uint seed,inout uint flags){
+ uint k=seed*747796405u+12345u;
+ k=((k>>((k>>28u)+4u))^k)*277803737u;k^=k>>22;
+ float u=((k>>16)+.5)/65536.,phi=(k&65535)*.00009587379924;
+ float a2=pow(max(.025,m.r),4),z=sqrt((1-u)/(1+(a2-1)*u));
+ float3 t=normalize(cross(abs(n.z)<.9?float3(0,0,1):float3(0,1,0),n));
+ float3 h=z*n+sqrt(saturate(1-z*z))*(cos(phi)*t+sin(phi)*cross(n,t));
+ float3 d=reflect(-v,h);
+ float nl=dot(n,d),nv=max(.0001,dot(n,v)),vh=dot(v,h);
+ if(nl<=0||vh<=0||dot(f,d)<=0)return 0;
+ float3 x,y,face,e;Mat b;float tr;uint j;
+ if(!segment(p+f*.0001,d,.00005,span*6,x,y,j,face,b,e,true,tr))return e;
+ if(opts()&262144)flags|=128; // test-only counter, never enabled in live output
+ float3 l=normalize(sunDir.xyz),a,c;
+ float3 li=e+tr*.09*b.diffuse;
+ if(opts()&524288)li+=tr*localLighting(x,y,face,-d,b);
+ if(dot(face,l)>0&&dot(y,l)>0)
+   li+=tr*visibility(x+face*.0001,l)*brdf(b,y,-d,l)*sunRGB.rgb*sunRGB.w;
+ return li*schlick(m.f0,vh)*g1(nv,a2)*g1(nl,a2)*vh/max(z*nv,1e-6);
+}
+
+// Local preview only. Six signed axis lobes in ship space.
+float3 hangar(uint addr,float3 n){
+ float3 light=0;
+ [unroll] for(uint j=0;j<3;j++){
+   uint k=2*j+(n[j]<0?1:0);
+   light+=n[j]*n[j]*asfloat(decoded.Load3(addr+16+12*k));
+ }
+ // The fitted profile describes indoor fill; in flight retain instrument spill.
+ float3 daylight=sunRGB.rgb*sunRGB.w;
+ float3 indirectSky=.013*float3(.75,.85,1.1)+.022*daylight*(.5+.5*dot(n,normalize(sunDir.xyz)));
+ return lerp(.24*light+indirectSky,light,saturate(sunDir.w));
+}
+static float specDistance=0;
+// One stochastic continuation per pixel and frame. No recursive shader calls.
+uint hash93(uint x){
+ x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; return x^(x>>16);
+}
+float rand93(inout uint state){
+ state+=0x9e3779b9u;
+ return ((hash93(state)>>9)+.5)/8388608.;
+}
+float high93(float3 a){return max(a.x,max(a.y,a.z));}
+// Only attenuate the fitted ambient term. Direct and bounce paths trace visibility.
+float contact98(float3 p,float3 n,float3 face,inout uint rng){
+ float u=rand93(rng),phi=6.283185307*rand93(rng);
+ float3 t=normalize(cross(abs(n.z)<.9?float3(0,0,1):float3(0,1,0),n));
+ float3 d=n*sqrt(1-u)+sqrt(u)*(t*cos(phi)+cross(n,t)*sin(phi));
+ if(dot(face,d)<=0)return 1;
+ return .70+.30*transmission(p+face*.0002,d,.035+.125*rand93(rng));
+}
+float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint rng,inout uint flags){
+ float3 sum=0,weight=1;
+ [loop] for(uint j=0;j<depth;j++){
+   float nv=max(.0001,dot(n,v));
+   float3 F=schlick(m.f0,nv);
+   float spec=high93(F),diff=high93((1-F)*m.diffuse);
+   float prob=diff<=1e-6?1:clamp(spec/(diff+spec),.08,.92);
+   bool glossyLobe=rand93(rng)<prob;
+   float u=rand93(rng),phi=6.283185307*rand93(rng);
+   float3 t=normalize(cross(abs(n.z)<.9?float3(0,0,1):float3(0,1,0),n));
+   float3 r=t*cos(phi)+cross(n,t)*sin(phi);
+   float3 d;
+   if(glossyLobe){
+     float a2=pow(max(.025,m.r),4);
+     // Isotropic GGX visible normals by sampling the stretched spherical cap.
+     float alpha=sqrt(a2);
+     float3 vhView=normalize(n*nv+alpha*(v-n*dot(n,v)));
+     float z=1-u*(1+saturate(dot(vhView,n)));
+     float3 cap=vhView+n*z+r*sqrt(saturate(1-z*z));
+     float3 h=normalize(alpha*cap+(1-alpha)*max(0,dot(cap,n))*n);
+     float vh=dot(v,h);
+     if(vh<=0)break;
+     d=reflect(-v,h);
+     float nl=dot(n,d);
+     if(nl<=0)break;
+     // Visible-normal PDF cancels the view masking and NDF terms.
+     weight*=schlick(m.f0,saturate(vh))*g1(nl,a2)/prob;
+   }else{
+     d=n*sqrt(1-u)+r*sqrt(u);
+     weight*=m.diffuse*(1-schlick(m.f0,dot(v,normalize(v+d))))/(1-prob);
+   }
+   if(dot(face,d)<=0||high93(weight)<=0)break;
+   if(j>=2){
+     float survive=clamp(high93(weight),.08,.95);
+     if(rand93(rng)>=survive)break;
+     weight/=survive;
+   }
+   float3 x,y,f,e; Mat b;uint id;float tr;
+   bool hit=segment(p+face*.0001,d,.00005,span*6,x,y,id,f,b,e,true,tr);
+   if(!hit){
+     sum+=weight*e;
+     if(opts()&1048576)sum+=weight*tr*radianceAt(d,glossyLobe?m.r*.45:1.);
+     break;
+   }
+   if(j==0&&glossyLobe)specDistance=length(x-p);
+   flags|=32;
+   
+   if(any(e>0))flags|=64;
+   uint addr=16384+96*b.rid,kind=decoded.Load(addr);
+   if(kind==2)e*=asfloat(decoded.Load(addr+8));
+   sum+=weight*e;
+   weight*=tr;
+   if(high93(weight)<=0)break;
+   p=x;n=y;face=f;v=-d;m=b;
+   float3 l=normalize(sunDir.xyz);
+   float3 direct=0;
+   if(dot(n,l)>0&&dot(face,l)>0)
+      direct=visibility(p+face*.0001,l)*brdf(m,n,v,l)*sunRGB.rgb*sunRGB.w;
+   if(opts()&524288)direct+=localLighting(p,n,face,v,m);
+   // V9.2 calibrated illumination on secondary surfaces.
+   float3 fill=kind==1?(m.diffuse+m.f0)*hangar(addr,n):.09*m.diffuse;
+   sum+=weight*(direct+fill);
+ }
+ return sum;
+}
+
+static const uint A=2560*1440;
+float halton(uint x,uint b){
+ float a=0,f=1;while(x){f/=b;a+=f*(x%b);x/=b;}return a-.5;
+}
+void half4store(uint off,float4 val){
+ uint4 q=f32tof16(clamp(val,-65000,65000));pixels.Store2(off,q.xz|(q.yw<<16));
+}
+[numthreads(8,8,1)]
+void main(uint3 k:SV_DispatchThreadID){
+ if(mode&32){
+  uint i=k.y*3840+k.x;
+  uint2 raw=pixels.Load2(64*A+8*i);
+  float3 c=float3(f16tof32(raw.x&65535),f16tof32(raw.x>>16),f16tof32(raw.y&65535));
+  if(!all(isfinite(c)))c=0;c=max(0,c);
+
+  // A fresh unjittered full resolution visibility ray keeps HUD and exterior out of NGX.
+  float2 ndc=(float2(k.xy)+.5)*float2(2./3840,-2./2160)+float2(-1,1);
+  float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
+  float3 dir=normalize(farH.xyz+ax.xyz*ndc.x+ay.xyz*ndc.y);
+  uint label=0; float start=rcp(nearH.w);
+  [loop]for(uint j=0;j<8;j++){
+   RayDesc ray={eye,start,dir,span*6};RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+   q.TraceRayInline(scene,0,255,ray);while(q.Proceed()){}
+   if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)break;
+   uint table=4096+256*q.CommittedInstanceIndex();
+   if(decoded.Load(table)!=4){
+    label=1|(decoded.Load(table+4)<<1);
+    break;
+   }
+   start=q.CommittedRayT()+.00001;
+  }
+  uint3 rgb=round(255*sqrt(saturate(c/(1+c))));
+  pixels.Store(i*4,rgb.x|(rgb.y<<8)|(rgb.z<<16)|(label<<24));return;
+ }
+ uint index=k.y*2560+k.x;
+ uint depth=opts()&15;
+ uint scramble=hash93(index^hash93((opts()>>4)&511u));
+ uint rng=hash93(scramble^hash93(padding));
+ float2 jitter=-float2(halton(padding%18+1,2),halton(padding%18+1,3));
+ uint probe=(opts()>>15)&7;
+ if(probe && probe<5){
+   uint i=(k.y/72)*6+k.x/128;
+   uint table=4096+256*i;
+   if(probe==2)table=decoded.Load(4000);
+   else if(i>=33){pixels.Store(index*4,0);return;}
+   float2 st=probe==2?(k.xy+.5)/float2(768,432):((k.xy%uint2(128,72))+.5)/float2(128,72);
+   Mat a=evaluate(table,st,st,st);
+   float3 color=probe==2?a.alpha.xxx:(a.diffuse+a.f0+a.E);
+   if(probe>=3){uint4 v=round(255*saturate(float4(probe==3?a.diffuse+a.E:a.f0,a.r)));pixels.Store(index*4,v.x|(v.y<<8)|(v.z<<16)|(v.w<<24));return;}
+   uint3 value=round(255*saturate(probe==2?color:sqrt(color)));
+   uint label=all(isfinite(float4(color,a.r)))?decoded.Load(table+4):0;
+   pixels.Store(index*4,value.x|(value.y<<8)|(value.z<<16)|(label<<24));return;
+ }
+ float2 uv=(float2(k.xy)+.5-float2(384,216)*EDPT_SCALE)/(432*EDPT_SCALE);
+ float3 d=mode==0?float3(0,0,1):normalize(float3(.45,-.32,1));
+ float3 r=normalize(cross(float3(0,1,0),d)),u=cross(d,r);
+ float3 o=center+span*(uv.x*r-uv.y*u-2*d);
+ float3 p,n,c=float3(.025,.025,.025)+.025*(.5-uv.y);
+ uint id,flags=0;
+ float3 face=0,glow=0;Mat albedo;float tr;bool hit;
+ if(externalCamera){
+  float2 ndc=(float2(k.xy)+.5+jitter)*float2(2./2560,-2./1440)+float2(-1,1);
+  float4 offset=ax*ndc.x+ay*ndc.y;
+  float4 a=nearH+offset,b=farH+offset;
+  o=a.xyz/a.w;
+  float3 delta=b.xyz-o*b.w;
+  d=normalize(delta);
+  float limit=3.402823e38;
+  if(!infiniteFar)limit=length(delta)/b.w;
+  hit=segment(o,d,0,limit,p,n,id,face,albedo,glow,true,tr);
+ }else hit=segment(o,d,0.00005,span*6,p,n,id,face,albedo,glow,true,tr);
+ if(probe>=5){
+  float3 value=probe==5?n*.5+.5:(probe==6?albedo.diffuse:albedo.f0);
+  uint3 rgb=round(255*saturate(value));
+  pixels.Store(index*4,hit?(rgb.x|(rgb.y<<8)|(rgb.z<<16)|(albedo.rid<<24)):0);return;
+ }
+ if(hit){
+
+  flags=id;
+  c=.5+.5*n;
+  float3 l=normalize(sunDir.xyz),x,y;uint j;
+  // Sample the measured stellar disc at the reference irradiance.
+  float3 sunX=normalize(cross(l,abs(l.z)<.95?float3(0,0,1):float3(1,0,0)));
+  float theta=6.283185307*rand93(rng);
+  float radius=min(.25,.07257*sqrt(max(0,sunRGB.r)/1418.))*sqrt(rand93(rng));
+  l=normalize(l+radius*(sunX*cos(theta)+cross(l,sunX)*sin(theta)));
+  float light=dot(face,l)>0?saturate(dot(n,l)):0;
+  float vis=light>0?visibility(p+face*.0001,l):1;if(vis<1)flags|=4;
+  uint addr=16384+albedo.rid*96;
+  uint profileMode=decoded.Load(addr);bool fitted=profileMode==1;
+  float indirect=fitted?asfloat(decoded.Load(addr+4)):1;
+  if(fitted) c=(albedo.diffuse+albedo.f0)*hangar(addr,n);
+  else c=albedo.diffuse*(.09+.28*saturate(dot(n,-d)));
+  if(depth)c*=contact98(p,n,face,rng);
+  glow*=profileMode==2?asfloat(decoded.Load(addr+8)):1;
+  if(opts()&524288)c+=localLighting(p,n,face,-d,albedo);
+  if(!depth&&(opts()&1048576)&&(opts()&16384))c+=environment(p,n,face,-d,albedo);
+  if(light>0)c+=vis*brdf(albedo,n,-d,l)*sunRGB.rgb*sunRGB.w;
+  if(depth)c+=lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth,rng,flags);
+  else if(opts()&16384)c+=indirect*glossy(p,n,face,-d,albedo,index,flags);
+  if(any(glow>0))flags|=16;
+  
+  if(!depth&&fx.y>0)c+=indirect*albedo.diffuse*diffuseBounce(p,n,face,index,flags);
+ }
+ float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
+ float z=dot(p-eye,farH.xyz);
+ float2 motion=0;
+ if(hit&&padding>0&&oldNear.w>0){
+  float3 rel=p-(oldNear.xyz-oldFar.xyz)/oldNear.w;
+  float oldZ=dot(rel,oldFar.xyz);
+  if(oldZ>.001){
+   float2 clip=float2(dot(oldX.xyz,rel)/dot(oldX.xyz,oldX.xyz),dot(oldY.xyz,rel)/dot(oldY.xyz,oldY.xyz))/oldZ;
+   motion=(clip*float2(.5,-.5)+.5)*float2(2560,1440)-(float2(k.xy)+.5+jitter);
+  }
+ }
+ c=hit?glow+tr*c:0;
+ if(!all(isfinite(c)))c=0;
+ half4store(16*A+8*index,float4(max(c,0),1));
+ pixels.Store(24*A+4*index,asuint(hit?saturate(1/(nearH.w*max(.0001,z))):0.));
+ uint2 mv=f32tof16(clamp(motion,-4096,4096));pixels.Store(28*A+4*index,mv.x|(mv.y<<16));
+ half4store(32*A+8*index,float4(hit?albedo.diffuse:0,1));
+ half4store(40*A+8*index,float4(hit?schlick(albedo.f0,saturate(dot(n,-d))):0,1));
+ half4store(48*A+8*index,float4(hit?n:float3(0,0,1),hit?albedo.r:1));
+ pixels.Store(56*A+4*index,asuint(specDistance));
+}
+
