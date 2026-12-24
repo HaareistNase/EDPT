@@ -1,5 +1,13 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
+## V170 - Parallele Lichtberechnung
+
+V170 nutzt die Spiel-DLL von V169. Bei aktiver V169 den Worker beenden und RayReconstruction.cmd aus V170 starten. Bei älterer DLL zuerst mit geschlossenem Spiel LiveAktivieren.cmd aus V170 ausführen. Für V169 genügt der Wechsel zurück zum alten Worker.
+
+predict166.dll verteilt 576 Kacheln und 64 Bildabschnitte über den Windows-Threadpool. EDPT_THREADS begrenzt die Parallelität pro nativem Aufruf auf 1 bis 32, standardmäßig bis zur Zahl logischer Prozessoren. Mehrere Aufrufe können sich überlappen. Python berechnet die Geometrie einmal und lässt Punktlichter und Spots parallel vorhersagen. Die Belichtungsanpassung bleibt sequenziell. Live170.log enthält die Messwerte.
+
+Im Hangar-Replay sank der Median der Lichtberechnung von 23,5 auf 19,9 ms. Alle 16 FrameSHA-Werte stimmen mit V169 überein. Der Worker brauchte insgesamt 200,9 ms, davon 179,6 ms GPU. Die GPU-Zeit schwankt zwischen Läufen. Das Ziel von 8 ms bleibt offen.
+
 ## V169 - CPU und Lichtberechnung
 
 V169 braucht die neue EDPT169.testbin. Bei geschlossenem Spiel und beendetem Worker LiveAktivieren.cmd im Paket V169 ausfuehren, RayReconstruction.cmd starten und im Cockpit F10 und F11 verwenden. Zurueck mit ZurueckZuV168.cmd bei geschlossenem Spiel und danach dem Worker V168.

@@ -1,7 +1,7 @@
 """V147 light extraction, fitting and tile lists for a single live frame."""
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor,wait
-_pool169=ThreadPoolExecutor(2)
+_pool169=ThreadPoolExecutor(5)
 import struct
 import ctypes
 import os
@@ -41,7 +41,7 @@ def pack(lights,lists):
     header[:,0]=header[:,1].cumsum()-header[:,1]
     return header.tobytes()+ids.tobytes()+lights.astype('<f4').tobytes()
 
-def estimate(lights,lists,fov,depth,normal,e,base):
+def geometry170(fov,depth,normal):
     # Fit one exposure scale against the observed light increment, then remove
     # the estimated diffuse component from the low-frequency probe fit.
     H,W=depth.shape
@@ -50,7 +50,13 @@ def estimate(lights,lists,fov,depth,normal,e,base):
     y,x=np.indices((H,W))
     p=np.stack(((x+.5-W/2)*scale*z,(H/2-y-.5)*scale*z,z),2).astype('f')
     n=normal[:,:,1:].astype('f')
-    n[(p*n).sum(2)>0]*=-1
+    dot=p*n
+    n[(dot[:,:,0]+dot[:,:,1]+dot[:,:,2])>0]*=-1
+    return p,np.ascontiguousarray(n)
+
+def predict170(lights,lists,geometry,e):
+    p,n=geometry
+    H,W=p.shape[:2]
     predicted=np.zeros_like(e)
     if _predict is not None and (H,W)==(180,320) and predicted.dtype==np.float64:
         ids=np.concatenate(lists).astype(np.int32)
@@ -82,8 +88,14 @@ def estimate(lights,lists,fov,depth,normal,e,base):
                     blend=np.clip((alignment-src[11])/(1-src[11]),0,1)
                     weight*=blend*blend*(3-2*blend)
                 predicted[s][inside]+=weight[:,None]*src[4:7]
-    pred=(predicted*base).mean(2)
-    obs=e.mean(2)
+    return predicted
+
+def mean170(rgb):
+    return (rgb[:,:,0]+rgb[:,:,1]+rgb[:,:,2])/3
+
+def subtract170(lights,predicted,depth,e,base):
+    pred=mean170(predicted*base)
+    obs=mean170(e)
     ok=(pred>1)&(obs>.0001)&(obs<5)&(depth>0)
     factor=np.clip(np.percentile(obs[ok]/pred[ok],35),1e-6,.02) if ok.sum()>100 else 1/(256*4*np.pi)
     lights[:,4:7]*=factor
@@ -225,11 +237,15 @@ def prepare(mem,cam,fixture=None):
     try:
         jobs.append(_pool169.submit(emitters,surface,fov))
         jobs.append(_pool169.submit(spill,mem,surface,fov))
-        return _assemble(mem,surface,data,fov,jobs)
+        points=data[data[:,11]==0]
+        spots=data[data[:,11]>0]
+        jobs.append(_pool169.submit(tiles,points,fov,320/180))
+        jobs.append(_pool169.submit(tiles,spots,fov,320/180))
+        return _assemble(mem,surface,points,spots,fov,jobs)
     finally:
         if jobs:wait(jobs)
 
-def _assemble(mem,surface,data,fov,jobs):
+def _assemble(mem,surface,points,spots,fov,jobs):
     a=surface[4::8,4::8].copy()
     d=a[:,:,0].view('f4')
     code=a[:,:,5]
@@ -263,12 +279,17 @@ def _assemble(mem,surface,data,fov,jobs):
         # Scale only the linear irradiance, after fitting and lamp subtraction.
         return (table * 0.5).tobytes()
 
-    points=data[data[:,11]==0]
-    spots=data[data[:,11]>0]
-    lists=tiles(points,fov,W/H)
-    cones=tiles(spots,fov,W/H)
+    # Predictions are independent. Exposure fitting must stay in source order.
+    lists,cones=jobs[2].result(),jobs[3].result()
+    geometry=geometry170(fov,d,normals)
+    pending=[]
     for lights,groups in [(points,lists),(spots,cones)]:
-        if len(lights):e=estimate(lights,groups,fov,d,normals,e,base)
+        if len(lights):
+            job=_pool169.submit(predict170,lights,groups,geometry,e)
+            jobs.append(job)
+            pending.append((lights,job))
+    for lights,job in pending:
+        e=subtract170(lights,job.result(),d,e,base)
     fitted=fit(e)
     hud=jobs[1].result()
     groups=int(struct.unpack_from("<f",hud)[0])
