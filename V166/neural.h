@@ -36,7 +36,7 @@ struct Neural {
   }
   fprintf(stderr,"NGX %s created 2560x1440 -> 3840x2160\n",rr?"RR":"SR");return 0;
  }
- int eval(ID3D12GraphicsCommandList*l,ID3D12Resource*buf,float*cam,UINT seq){
+ int eval(ID3D12GraphicsCommandList*l,ID3D12Resource*buf,float*cam,UINT seq,bool finalSample){
   auto transition=[&](ID3D12Resource* res,D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to){
    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition={res,0,from,to};l->ResourceBarrier(1,&b);
   };
@@ -71,6 +71,14 @@ struct Neural {
    NVSDK_NGX_D3D12_DLSS_Eval_Params e{};e.Feature.pInColor=tex[0];e.Feature.pInOutput=tex[7];e.pInDepth=tex[1];e.pInMotionVectors=tex[2];
    e.InReset=!seq;e.InJitterOffsetX=jx;e.InJitterOffsetY=jy;e.InRenderSubrectDimensions={w,ht};
    NG(NGX_D3D12_EVALUATE_DLSS_EXT(l,h,params,&e));
+  }
+  if(!finalSample){
+   transition(buf,cs,ua);
+   D3D12_RESOURCE_BARRIER b{};
+   b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+   b.UAV.pResource=tex[7];
+   l->ResourceBarrier(1,&b);
+   return 0;
   }
   transition(buf,cs,cd);transition(tex[7],ua,cs);copy(7,64*area);transition(tex[7],cs,ua);transition(buf,cd,ua);
   return 0;

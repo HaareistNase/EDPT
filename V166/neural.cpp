@@ -132,6 +132,8 @@ int main(int argc,char**argv){
  D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
  Neural ai;if(ai.init(d,l)||submit())return 2;
  fwrite("RDY1",1,4,stdout);fflush(stdout);
+ const char* mode171=getenv("EDPT_WORLD_PASSES");
+ const UINT passes171=mode171 && !strcmp(mode171,"1")?1u:mode171 && !strcmp(mode171,"2")?2u:4u;
  UINT samples=0,sequence=0; float previous[28]{};
  Bridge73 bridge; UINT outputMode=0;
  ID3D12Resource* link164=nullptr;HANDLE share164=nullptr;
@@ -292,7 +294,7 @@ int main(int argc,char**argv){
   }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
-  UINT passes165=active16?4:1;
+  UINT passes165=active16?passes171:1;
   for(UINT sample165=0;sample165<passes165;sample165++){
    if(sample165){
     memcpy(camera.prev,camera.endpoints,64);camera.m&=~4u;
@@ -308,7 +310,7 @@ int main(int argc,char**argv){
   if(!sample165)l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0);
   l->Dispatch(320,180,1);
   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,2*sample165+1);
-  if(ai.eval(l,out,camera.endpoints,camera.pad))return 5;
+  if(ai.eval(l,out,camera.endpoints,camera.pad,sample165+1==passes165))return 5;
   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,2*sample165+2);
   }
   camera.m|=32;

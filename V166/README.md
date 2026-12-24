@@ -1,4 +1,10 @@
-# EDPT V170 - Parallele Lichtberechnung
+# EDPT V171 - DXR-Durchgänge im Vergleich
+
+Die Spiel-DLL von V169 und V170 bleibt aktiv. Vor dem Wechsel den alten Worker schließen. RayReconstruction.cmd verwendet standardmäßig vier Durchgänge. RR-2x.cmd und RR-1x.cmd setzen EDPT_WORLD_PASSES auf 2 oder 1 für den jeweiligen Worker. Das betrifft nur Weltbilder. Live171.log protokolliert die Einstellung als Samples. Die Ausgabe bleibt bei 3840 × 2160 mit RR aus 2560 × 1440. Weniger Durchgänge können Rauschen und Flimmern erhöhen.
+
+Das Weltgitter nutzt PREFER_FAST_TRACE. Nur die letzte NGX-Ausgabe wird aus der 4K-Textur zurück in den GPU-Puffer kopiert. Alle 16 4K-Prüfsummen des Hangar-Replays stimmen bei vier Durchgängen mit V170 überein. Worker-Mediane im direkten Test waren 123,6 ms bei V170 und 122,5 / 74,8 / 52,8 ms bei V171 mit 4 / 2 / 1 Durchgängen. Der Unterschied bei vier Durchgängen liegt im Schwankungsbereich. Live-Test ausstehend.
+
+## Archiv V170 - Parallele Lichtberechnung
 
 V170 nutzt die Spiel-DLL von V169. Bei aktiver V169 den Worker beenden und RayReconstruction.cmd aus V170 starten. Bei älterer DLL zuerst mit geschlossenem Spiel LiveAktivieren.cmd aus V170 ausführen. Für V169 genügt der Wechsel zurück zum alten Worker.
 
