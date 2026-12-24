@@ -1,0 +1,17 @@
+ constexpr UINT nv16=2560*1440,ni16=2559*1439*6,bytes16=nv16*24;
+ auto surfaceUpload=upload("surface upload",bytes16,nullptr);
+ auto surfaceGPU=buffer("surface local",bytes16,def,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+ auto grid=buffer("grid",nv16*12+ni16*4,def,ua);
+ D3D12_RAYTRACING_GEOMETRY_DESC geom{};
+ geom.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+ U va16=grid->GetGPUVirtualAddress();
+ geom.Triangles={0,DXGI_FORMAT_R32_UINT,DXGI_FORMAT_R32G32B32_FLOAT,ni16,nv16,va16+nv16*12,{va16,12}};
+ D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC world{};
+ world.Inputs.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+ world.Inputs.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+ world.Inputs.NumDescs=1;world.Inputs.pGeometryDescs=&geom;
+ D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO wi{};
+ d->GetRaytracingAccelerationStructurePrebuildInfo(&world.Inputs,&wi);
+ world.ScratchAccelerationStructureData=buffer("worldScratch",wi.ScratchDataSizeInBytes,def,ua)->GetGPUVirtualAddress();
+ world.DestAccelerationStructureData=buffer("worldAS",wi.ResultDataMaxSizeInBytes,def,as)->GetGPUVirtualAddress();
+ UINT worldFrames=0;

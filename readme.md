@@ -1,14 +1,16 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V164 – Live-DXR mit dynamischer Szene
+## V165 – Stationsbeleuchtung und Bildqualität
 
 EDPT erweitert [EDPE](https://github.com/filispeen/EDPE) und baut auf Vorarbeiten von [ED-UP](https://github.com/characterecho-sean/ed-unofficial-patch) auf. Siehe [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md).
 
-V163 zeigte im Spiel erstmals den Piloten zusammen mit beiden animierten Seitenanzeigen. **V164 ist der nächste Live-Test.** Die neue Version erhöht das dynamische Raster von 1920 × 1080 auf 2560 × 1440, nutzt die Umgebungsbeleuchtung auch für Metalle und überträgt die Eingabe nach Möglichkeit direkt zwischen D3D11 und D3D12. DLSS Ray Reconstruction rekonstruiert das Bild auf 3840 × 2160.
+V163 zeigte im Spiel erstmals den Piloten zusammen mit beiden animierten Seitenanzeigen. V164 erhöht das dynamische Raster von 1920 × 1080 auf 2560 × 1440, nutzt die Umgebungsbeleuchtung auch für Metalle und überträgt die Eingabe nach Möglichkeit direkt zwischen D3D11 und D3D12. DLSS Ray Reconstruction rekonstruiert das Bild auf 3840 × 2160.
+
+**V165 ist der nächste Live-Test.** Vier versetzte DXR-Durchläufe je dynamischem Frame, gefilterte Tiefen- und Materialwerte sowie die Lichtmessung aus V147 sollen feine Details und Beleuchtung im Stationsinneren verbessern. Die Lichtmessung verwendet nur die Änderung während des Lichtpasses. Der Renderer gruppiert sichtbare Strahler und prüft ihre Sichtbarkeit mit DXR. Der 4K-Rückweg läuft weiterhin über den Hauptspeicher.
 
 33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. An Fehlstellen und beim fernen Himmel bleibt die Spielausgabe sichtbar. Elite zeichnet das HUD und die Seitenanzeigen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
 
-[Bedienung und Rückwechsel](V164/README.md) · [Datenfluss und Tests](agentens.md)
+[Bedienung und Rückwechsel](V165/README.md) · [Datenfluss und Tests](agentens.md)
 
 Dieses Repository archiviert Quellcode und Testanleitungen. Für den Betrieb sind eine vorbereitete Windows-Umgebung, die eigene Spielinstallation und lokal erfasste Daten erforderlich. Ein frischer Klon enthält kein startfertiges Mod-Paket.
 

@@ -4,9 +4,18 @@
 
 ## Aktueller Stand
 
+V165 hat das lokale Replay mit 24 Posen bestanden. Im Spiel steht der Test noch aus. V164 bleibt der Rückfall. Siehe [Bedienung](V165/README.md).
+
+1. src/context_census.cpp überwacht vier Draw-Varianten. src/surface160.h misst auf Ziel 0 die Differenz während der bekannten Lichtshader. Im Spiel auf V165 light=1 und in Live165.log auf Welt 356 achten. Ohne passenden Lichtpass fehlt dessen Beitrag.
+2. station165.hlsli sammelt pro Winkelbereich Emission aus dem dominanten Tiefenband. Die HDR-Differenz aus V140 wird im Test separat eingespeist. Das prüft den Datentransport, jedoch keine Erkennung der Live-Shader. Für den Vergleich mit V147 fehlen noch die vollständigen Punkt- und Spotlichtlisten.
+3. In V165 neural.cmd, incremental.cmd und check.cmd ausführen. Für das lokale Replay mit Stationsdaten aus V140 und der zugehörigen poses.bin anschließend `python -B sync.py --test --scene hangar` starten. Mit EDPT_REPLAY_HDR=1 wird der vierte Worker-Frame vor der Rekonstruktion als beforeRR.raw gespeichert (RGBA16F, 2560 × 1440). Das Gegenstück ist verify/example.raw (RGBA8 mit Trefferkennung, 3840 × 2160).
+4. Seitendisplays, Pilot, schwarze Seitenflächen und Streifen im Spiel erneut prüfen. Keine Bildraten aus Replay-Zeiten ableiten. Vor dem Versionswechsel Elite und Worker schließen. Die Umschaltung ist über lokale SHA-256-Werte abgesichert.
+
+## Archiv V164
+
 V164 ist gebaut und auf einer RTX 5090 im isolierten Replay geprüft. 24 von 24 Kameraposen wurden akzeptiert. Je acht verwenden die gemeinsame GPU-Textur, den CPU-Rückfall oder nur die Cockpitgeometrie. Der Test verwendet lokale Stationsdaten aus V121 ohne Objekte unter zehn Metern. Pilot und Seitenanzeigen wurden zuletzt in V163 im Spiel bestätigt.
 
-## Datenfluss und nächste Prüfung
+## V164 – Datenfluss und Prüfung
 
 1. src/surface160.h erfasst vier Materialziele und die Tiefe. Der Compute-Shader schreibt sechs 32-Bit-Wörter pro Punkt. Die gemeinsame Textur misst 15360 × 1440. Ein Texel synchronisiert D3D11 vor dem Signal. Der D3D12-Worker bestätigt den Frame nach dem Fence.
 2. buildgrid.h und world.hlsli erzeugen die dynamische Geometrie. Die Nahgrenze aus verify/surfacecheck.h gehört ausschließlich zum Test. Die sechs Display-Draws mit je 408 Indizes beibehalten. neural.hlsl nutzt die Umgebungsprobe auch für spiegelnde Gitterflächen.
