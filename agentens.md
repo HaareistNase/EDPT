@@ -2,7 +2,9 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## Aktueller Stand V166
+## Aktueller Stand V166B
+
+Der Quellordner V166 baut V166B. DLL und Worker gemeinsam wechseln. Die HDR-Ebene beginnt bei Zeile 1440 im 15360 × 1680 großen Transportpuffer. Der Compositor schreibt alle Pixel. Den Test auf vollständige Ausgabe in verify/test.cpp erhalten.
 
 [Weg zum Live-Test](V166/README.md) · [Beleuchtungsreferenz V147](V147/)
 

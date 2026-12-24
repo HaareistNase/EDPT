@@ -135,6 +135,23 @@ float3 emission(uint instance,uint3 at,float2 b){
 }
 // Private worker option in spare fx.w. No external scene ABI change.
 uint opts(){return (uint)fx.w;}
+// Project a visible display hit into the current frame's HDR emission plane.
+// Secondary rays sample the same display surface, including in reflections.
+float3 instrument166(float3 p){
+ float3 a=abs(p);
+ if(!(mode&256)||any(a<=float3(3.12,.54,4.63))||any(a>=float3(3.51,.79,4.85)))return 0;
+ float3 rel=p-(nearH.xyz-farH.xyz)/nearH.w;
+ float z=dot(rel,farH.xyz);
+ if(z<=.001)return 0;
+ float2 clip=float2(dot(ax.xyz,rel)/dot(ax.xyz,ax.xyz),dot(ay.xyz,rel)/dot(ay.xyz,ay.xyz))/z;
+ float2 uv=clip*float2(.5,-.5)+.5;
+ if(any(uv<0)||any(uv>=1))return 0;
+ uint2 px=uint2(uv*float2(2560,1440));
+ uint i=px.y*2560+px.x;
+ float depth=depth16(i);
+ if(depth>0 && depth+.035<z)return 0;
+ return unpack165(surface16.Load(2560*1440*24+i*4));
+}
 bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n,out uint id,out float3 face,out Mat m,out float3 glow,bool shading,out float trans){
  m=(Mat)0;glow=0;trans=1;p=n=face=0;id=0;
  [loop] for(uint depth=0;depth<8 && startT<endT;depth++){
@@ -148,7 +165,7 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
    if(!shading)return true;
    float3 emission16;
    hit16(q.CommittedPrimitiveIndex(),q.CommittedTriangleBarycentrics(),d,m,n,face,emission16);
-   glow+=trans*emission16;p=o+q.CommittedRayT()*d;id=1;return true;
+   p=o+q.CommittedRayT()*d;glow+=trans*max(emission16,instrument166(p));id=1;return true;
   }
   bool panel=decoded.Load(table)==4;
   if(!shading&&!panel)return true;
@@ -163,7 +180,7 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
    if(trans<=0)return false;
    continue;
   }
-  glow+=trans*emission(inst,at,b);
+  glow+=trans*max(emission(inst,at,b),instrument166(o+q.CommittedRayT()*d));
   id=9;p=o+q.CommittedRayT()*d;
   uint3 ix=ids*12+base+8;
   float3 a=asfloat(vertices.Load3(ix.x));
@@ -374,7 +391,7 @@ void main(uint3 k:SV_DispatchThreadID){
   float3 c=float3(f16tof32(raw.x&65535),f16tof32(raw.x>>16),f16tof32(raw.y&65535));
   if(!all(isfinite(c)))c=0;c=max(0,c);
 
-  // A fresh unjittered full resolution visibility ray keeps HUD and exterior out of NGX.
+  // Unjittered hit IDs are telemetry only. Every pixel is written.
   float2 ndc=(float2(k.xy)+.5)*float2(2./3840,-2./2160)+float2(-1,1);
   float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
   float3 dir=normalize(farH.xyz+ax.xyz*ndc.x+ay.xyz*ndc.y);
@@ -387,10 +404,6 @@ void main(uint3 k:SV_DispatchThreadID){
    uint table=4096+256*q.CommittedInstanceIndex();
    if(decoded.Load(table)!=4){
     label=1|(decoded.Load(table+4)<<1);
-    if(label==3){
-     float3 display=abs(eye+dir*q.CommittedRayT());
-     if(all(display>float3(3.12,.54,4.63)) && all(display<float3(3.51,.79,4.85)))label|=128;
-    }
     break;
    }
    start=q.CommittedRayT()+.00001;
@@ -499,6 +512,8 @@ void main(uint3 k:SV_DispatchThreadID){
   }
  }
  c=hit?glow+tr*c:0;
+ if(!hit && (mode&256) && depth16(index)==0)
+  c=unpack165(surface16.Load(2560*1440*24+index*4));
  if(!all(isfinite(c)))c=0;
  half4store(16*A+8*index,float4(max(c,0),1));
  pixels.Store(24*A+4*index,asuint(hit?saturate(1/(nearH.w*max(.0001,z))):0.));

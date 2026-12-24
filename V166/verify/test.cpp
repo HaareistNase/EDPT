@@ -133,7 +133,7 @@ int main(){
  assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
  auto row=(UINT*)((char*)m.pData+410*m.RowPitch);
  printf("sky=%x cockpit=%x HUD=%x\n",row[0],row[20],row[101]);
- assert(row[7]==row[0]&&row[8]!=row[0]);puts("DXR panel PASS");
+ assert(row[7]==row[8]&&row[8]==row[20]&&row[0]==0);puts("Opaque frame PASS");
  assert(row[0]!=row[1] && row[50]==row[60] && row[50]!=row[0]);
  assert(row[0]!=row[20]&&row[20]!=row[101]&&row[101]!=row[0]&&row[20]==row[140]);
  c->Unmap(read.Get(),0);puts("PASS");

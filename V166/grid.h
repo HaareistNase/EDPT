@@ -1,4 +1,4 @@
- constexpr UINT nv16=2560*1440,ni16=2559*1439*6,bytes16=nv16*24;
+ constexpr UINT nv16=2560*1440,ni16=2559*1439*6,bytes16=nv16*28;
  auto surfaceUpload=upload("surface upload",bytes16+8388608,nullptr);
  auto surfaceGPU=buffer("surface local",bytes16+8388608,def,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
  auto grid=buffer("grid",nv16*12+ni16*4,def,ua);

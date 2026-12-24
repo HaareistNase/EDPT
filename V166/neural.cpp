@@ -126,14 +126,14 @@ int main(int argc,char**argv){
   // Previous dispatch/build has completed its fence before any upload.
   if(count==0xfffffffcu){
    UINT test;if(fread(&test,4,1,stdin)!=1||mapped103||outputMode)return 4;
-   auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test166.Buffer)":LR"(Local\EDPT166.Buffer)");
+   auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test166B.Buffer)":LR"(Local\EDPT166B.Buffer)");
    if(!handle)return 4;
    mapped103=(unsigned char*)MapViewOfFile(handle,FILE_MAP_WRITE,0,0,796+O*4+bytes16+8+2097152+4+8388608);
    CloseHandle(handle);
    if(!mapped103)return 4;
    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
    D3D12_RESOURCE_DESC tex{};tex.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-   tex.Width=15360;tex.Height=1440;tex.DepthOrArraySize=tex.MipLevels=tex.SampleDesc.Count=1;
+   tex.Width=15360;tex.Height=1680;tex.DepthOrArraySize=tex.MipLevels=tex.SampleDesc.Count=1;
    tex.Format=DXGI_FORMAT_R8G8B8A8_UNORM;tex.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
    if(SUCCEEDED(d->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&tex,D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(&link164)))){
     if(FAILED(d->CreateSharedHandle(link164,nullptr,GENERIC_ALL,nullptr,&share164))){

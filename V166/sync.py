@@ -32,7 +32,7 @@ def main():
   if a.dlss=='sr':os.environ['EDPT_SR']='1'
   else:os.environ.pop('EDPT_SR',None)
  print('Modus',{'rr':'DLSS Ray Reconstruction','sr':'DLSS Super Resolution','off':'Nativ'}[a.dlss])
- prefix='Local'+chr(92)+('Test166.' if a.test else 'EDPT166.')
+ prefix='Local'+chr(92)+('Test166B.' if a.test else 'EDPT166B.')
  lock=mutex(None,True,prefix+'Owner')
  if not lock or ct.get_last_error()==183:raise RuntimeError('Ein EDPT-Sender laeuft bereits')
  r=run.Renderer();light=Lighting(a.scene,a.sign);light.sun=Current()

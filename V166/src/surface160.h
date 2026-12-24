@@ -72,6 +72,7 @@ struct Surface160 {
  bool init(ID3D11Device* dev){
   static const char code[]=R"(
 Texture2D<float4> normal:register(t0),base:register(t1),spec:register(t2),emit:register(t3);
+Texture2D<float3> radiance:register(t7);
 Texture2D<float> depth:register(t4);
 Texture2D<float4> beforeLight:register(t5),afterLight:register(t6);
 uint hdr165(float3 v){
@@ -109,6 +110,9 @@ void main(uint3 id:SV_DispatchThreadID){
  }
  sum=max(sum,.001);
  uint2 pos=uint2(id.x*6,id.y);
+ // Separate RGB9E5 environment/instrument plane, never part of the depth grid.
+ uint ri=id.y*2560+id.x;
+ store164(uint2(ri%15360,1440+ri/15360),hdr165(radiance.Load(px)));
  store164(pos,asuint(zsum/sum));
  store164(pos+uint2(1,0),pack3(nr/sum,10));
  store164(pos+uint2(2,0),pack3(al/sum,8));
@@ -122,7 +126,7 @@ void main(uint3 id:SV_DispatchThreadID){
   if(!compile||FAILED(compile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,&b,&err))){
    if(err)log((const char*)err->GetBufferPointer());return false;
   }
-  D3D11_TEXTURE2D_DESC bd{};bd.Width=15360;bd.Height=1440;
+  D3D11_TEXTURE2D_DESC bd{};bd.Width=15360;bd.Height=1680;
   bd.MipLevels=bd.ArraySize=bd.SampleDesc.Count=1;bd.Format=DXGI_FORMAT_R8G8B8A8_UINT;
   bd.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
   if(FAILED(dev->CreateTexture2D(&bd,nullptr,&gpu)))return false;
@@ -174,22 +178,44 @@ void main(uint3 id:SV_DispatchThreadID){
   if(!cs&&!init(dev))return false;
   tracking=true;return true;
  }
+ ComPtr<ID3D11Texture2D> radianceCopy;
+ ComPtr<ID3D11ShaderResourceView> radianceView;
  bool finish(ID3D11DeviceContext* dc,ID3D11DeviceContext* deferred){
   if(!tracking||!snapshots||queued)return false;
   tracking=false;
   endLight(dc);
-  ID3D11ShaderResourceView* input[7]{};
+  ID3D11ShaderResourceView* input[8]{};
+  ComPtr<ID3D11RenderTargetView> target;
+  dc->OMGetRenderTargets(1,&target,nullptr);
+  if(target){
+   ComPtr<ID3D11Resource> res;target->GetResource(&res);
+   ComPtr<ID3D11Texture2D> src;
+   if(SUCCEEDED(res.As(&src))){
+    D3D11_TEXTURE2D_DESC t{},g{};src->GetDesc(&t);copies[0]->GetDesc(&g);
+    if(t.Width==g.Width&&t.Height==g.Height&&t.Format==DXGI_FORMAT_R11G11B10_FLOAT&&t.MipLevels==1&&t.ArraySize==1&&t.SampleDesc.Count==1){
+     D3D11_TEXTURE2D_DESC old{};if(radianceCopy)radianceCopy->GetDesc(&old);
+     if(!radianceView||old.Width!=t.Width||old.Height!=t.Height){
+      ComPtr<ID3D11Device> dev;dc->GetDevice(&dev);
+      t.BindFlags=D3D11_BIND_SHADER_RESOURCE;t.MiscFlags=0;t.Usage=D3D11_USAGE_DEFAULT;t.CPUAccessFlags=0;
+      radianceCopy.Reset();radianceView.Reset();
+      if(SUCCEEDED(dev->CreateTexture2D(&t,nullptr,&radianceCopy)))
+       dev->CreateShaderResourceView(radianceCopy.Get(),nullptr,&radianceView);
+     }
+     if(radianceView){dc->CopyResource(radianceCopy.Get(),src.Get());input[7]=radianceView.Get();}
+    }
+   }
+  }
   if(measured){input[5]=lightView[0].Get();input[6]=lightView[1].Get();}
   for(int i=0;i<5;i++)input[i]=views[i].Get();
   deferred->ClearState();deferred->CSSetShader(cs.Get(),nullptr,0);
-  deferred->CSSetShaderResources(0,7,input);auto dest=uav.Get();
+  deferred->CSSetShaderResources(0,8,input);auto dest=uav.Get();
   deferred->CSSetUnorderedAccessViews(0,1,&dest,nullptr);deferred->Dispatch(320,180,1);
   deferred->ClearState();if(!link164&&sync100::channel.open()){
    ComPtr<ID3D11Device> device;dc->GetDevice(&device);
    ComPtr<ID3D11Device1> d1;
    if(SUCCEEDED(device.As(&d1))&&SUCCEEDED(sync100::openGrid(d1.Get(),sync100::channel.data,link164.GetAddressOf()))){
     D3D11_TEXTURE2D_DESC desc{};link164->GetDesc(&desc);
-    if(desc.Width!=15360||desc.Height!=1440||desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1)link164.Reset();
+    if(desc.Width!=15360||desc.Height!=1680||desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1)link164.Reset();
    }
   }
   if(link164){
@@ -212,7 +238,7 @@ void main(uint3 id:SV_DispatchThreadID){
     dc->Unmap(tiny.Get(),0);msg->world=0x164;
    }else link164.Reset();
   }else if(queued&&SUCCEEDED(dc->Map(read.Get(),0,D3D11_MAP_READ,0,&m))){
-   for(UINT row=0;row<1440;row++)memcpy(msg->surface+row*61440,(BYTE*)m.pData+row*m.RowPitch,61440);dc->Unmap(read.Get(),0);// Sample every 17th record for diagnostics, outside the mapped staging resource.
+   for(UINT row=0;row<1680;row++)memcpy(msg->surface+row*61440,(BYTE*)m.pData+row*m.RowPitch,61440);dc->Unmap(read.Get(),0);// Sample every 17th record for diagnostics, outside the mapped staging resource.
    for(UINT i=0;i<2560*1440;i+=257){
     UINT v[6];memcpy(v,msg->surface+24*i,24);
     float z;memcpy(&z,v,4);
@@ -224,7 +250,7 @@ void main(uint3 id:SV_DispatchThreadID){
   }
   if(msg->world==0x164){
    if(SUCCEEDED(dc->Map(read.Get(),0,D3D11_MAP_READ,0,&m))){
-    for(UINT row=0;row<1440;row++)
+    for(UINT row=0;row<1680;row++)
      memcpy(msg->surface+row*61440,(BYTE*)m.pData+row*m.RowPitch,61440);
     dc->Unmap(read.Get(),0);
    }else msg->world=0;

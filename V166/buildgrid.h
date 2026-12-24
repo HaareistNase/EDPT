@@ -14,7 +14,7 @@
     D3D12_TEXTURE_COPY_LOCATION src{},dst{};
     src.pResource=link164;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dst.pResource=surfaceGPU;dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    dst.PlacedFootprint.Footprint={DXGI_FORMAT_R8G8B8A8_UNORM,15360,1440,1,61440};
+    dst.PlacedFootprint.Footprint={DXGI_FORMAT_R8G8B8A8_UNORM,15360,1680,1,61440};
     D3D12_RESOURCE_BARRIER b=cp;b.Transition={link164,0,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE};
     l->ResourceBarrier(1,&b);l->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
     swap(b.Transition.StateBefore,b.Transition.StateAfter);l->ResourceBarrier(1,&b);

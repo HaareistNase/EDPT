@@ -8,7 +8,7 @@ struct Exchange {
  unsigned char packet[712];
  double light[6];
  unsigned char rgba[imageBytes];
- unsigned world; unsigned char surface[2560*1440*24]; unsigned pid164,handle164; unsigned char volumes[2097152]; unsigned lampSize; unsigned char lighting[8388608]; unsigned hud166[259201];
+ unsigned world; unsigned char surface[2560*1440*28]; unsigned pid164,handle164; unsigned char volumes[2097152]; unsigned lampSize; unsigned char lighting[8388608]; unsigned hud166[259201];
 };
 static_assert(offsetof(Exchange,rgba)==792);
 template<class Device,class Texture> HRESULT openGrid(Device* dev,Exchange* msg,Texture** ptr){
@@ -30,10 +30,10 @@ struct Channel{
  ~Channel(){close();}
  bool open(){
   if(data)return true;
-  map=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,L"Local\\EDPT166.Buffer");
+  map=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,L"Local\\EDPT166B.Buffer");
   if(!map)return false;
-  go=OpenEventW(EVENT_MODIFY_STATE|SYNCHRONIZE,FALSE,L"Local\\EDPT166.Request");
-  done=OpenEventW(EVENT_MODIFY_STATE|SYNCHRONIZE,FALSE,L"Local\\EDPT166.Done");
+  go=OpenEventW(EVENT_MODIFY_STATE|SYNCHRONIZE,FALSE,L"Local\\EDPT166B.Request");
+  done=OpenEventW(EVENT_MODIFY_STATE|SYNCHRONIZE,FALSE,L"Local\\EDPT166B.Done");
   data=(Exchange*)MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,sizeof(Exchange));
   if(!data||!go||!done){close();return false;}
   return true;

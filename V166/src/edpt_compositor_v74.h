@@ -77,47 +77,7 @@ struct State {
  ComPtr<ID3D11ShaderResourceView> sceneView97;
  UINT sw=0,sh=0;
  bool seen=false,prior=false,requested=false;
- UINT skipped=0,panelDraws=0,panelSamples=0;
- bool wantPanel=false;
- ComPtr<ID3D11Texture2D> panelRead;
- bool pendingPanel=false;
- void samplePanel(ID3D11Texture2D* image,D3D11_TEXTURE2D_DESC t){
-  if(pendingPanel){
-   D3D11_MAPPED_SUBRESOURCE m{};
-   if(SUCCEEDED(ctx->Map(panelRead.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m))){
-    float peak=0;unsigned bright=0;
-    for(UINT y=0;y<32;y++)for(UINT x=0;x<32;x++){
-     UINT v=((const UINT*)((const BYTE*)m.pData+y*m.RowPitch))[x];
-     float r=unpack100(v&2047,6),g=unpack100((v>>11)&2047,6);
-     peak=(std::max)(peak,r);
-     if(r>.1f && g>.035f && r>g*.8f)++bright;
-    }
-    ctx->Unmap(panelRead.Get(),0);pendingPanel=false;
-    char line[160];sprintf_s(line,"V166 panel preHUD sample=%u peakR=%.5f warm=%u/1024",++panelSamples,peak,bright);log(line);
-   }
-  }
-  if(pendingPanel||!panelDraws||!good||cached||!sync100::channel.data||applied%45||rw!=3840||rh!=2160)return;
-  auto raw=sync100::channel.data->rgba;
-  UINT best=0,bx=0,by=0;
-  for(UINT y=12;y+12<rh;y+=12)for(UINT x=12;x+12<rw;x+=12){
-   if(raw[(y*rw+x)*4+3]!=131)continue;
-   UINT score=0;
-   for(int a=-2;a<=2;a++)for(int b=-2;b<=2;b++){
-    int u=int(x)+a*12,v=int(y)+b*12;
-    if(u>=0&&v>=0&&u<int(rw)&&v<int(rh)&&raw[(v*rw+u)*4+3]==131)++score;
-   }
-   if(score>best){best=score;bx=x;by=y;}
-  }
-  if(best<16)return;
-  UINT x=bx*t.Width/rw,y=by*t.Height/rh;
-  if(x<16||y<16||x+16>t.Width||y+16>t.Height)return;
-  if(!panelRead){
-   t.Width=t.Height=32;t.Usage=D3D11_USAGE_STAGING;t.BindFlags=t.MiscFlags=0;t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-   if(FAILED(dev->CreateTexture2D(&t,nullptr,&panelRead)))return;
-  }
-  D3D11_BOX box{x-16,y-16,0,x+16,y+16,1};
-  ctx->CopySubresourceRegion(panelRead.Get(),0,0,0,0,image,0,&box);pendingPanel=true;
- }
+ UINT skipped=0,panelDraws=0;
  inline static float unpack100(UINT v,unsigned bits){
   UINT exponent=v>>bits;
   if(exponent==31)return 0;
@@ -197,13 +157,13 @@ struct State {
   // Once suppression has started, always finish that frame with the resident image.
   if(!srv||!skipped||(!good&&!replace))return;
 
-  samplePanel(tex.Get(),t);
+
   auto c=deferred.Get();c->ClearState();
   auto r=target.Get();c->OMSetRenderTargets(1,&r,nullptr);
   c->OMSetDepthStencilState(depth.Get(),0);c->OMSetBlendState(blend.Get(),nullptr,0xffffffff);
   c->RSSetState(raster.Get());c->RSSetViewports(1,&vp);
   c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(panelDraws&&good&&!cached?panelPS.Get():hybrid.Get(),nullptr,0);
+  c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(hybrid.Get(),nullptr,0);
   auto cb=palette.Get();c->PSSetConstantBuffers(0,1,&cb);
   ID3D11ShaderResourceView* inputs[]={srv.Get(),sceneView97.Get()};
   c->PSSetShaderResources(0,2,inputs);c->Draw(3,0);
@@ -221,7 +181,7 @@ struct State {
  ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx, deferred;
  ComPtr<ID3D11DeviceContext4> c4; ComPtr<ID3D11Texture2D> shared,local;
  ComPtr<ID3D11Fence> fence; ComPtr<ID3D11ShaderResourceView> srv;
- ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps, hybrid, panelPS; ComPtr<ID3D11SamplerState> sampler;
+ ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps, hybrid; ComPtr<ID3D11SamplerState> sampler;
  ComPtr<ID3D11RasterizerState> raster; ComPtr<ID3D11DepthStencilState> depth; ComPtr<ID3D11BlendState> blend;
  HANDLE process=nullptr, mutex=nullptr; bool locked=false,good=false,active=false,key=false; ULONGLONG retry=0; UINT64 last=0; unsigned mode=0; ULONGLONG received=0;
  void disconnect(){shared.Reset();local.Reset();fence.Reset();srv.Reset();good=false;last=0;if(process){CloseHandle(process);process=nullptr;}if(locked){ReleaseMutex(mutex);locked=false;}if(mutex){CloseHandle(mutex);mutex=nullptr;}}
@@ -234,22 +194,13 @@ struct State {
   D3D11_SUBRESOURCE_DATA initial{neutral,0,0};
   if(FAILED(dev->CreateBuffer(&b,&initial,&palette)))return false;
   const char code[]=R"(cbuffer Calibration:register(b0){float4 gain[34];};
-Texture2D<float3> scene97:register(t1); Texture2D tex:register(t0); SamplerState smp:register(s0); struct V{float4 p:SV_Position;float2 uv:TEXCOORD0;}; V vert(uint id:SV_VertexID){V o;o.uv=float2((id<<1)&2,id&2);o.p=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;} float4 pix(V i):SV_Target{return float4(tex.Sample(smp,i.uv).rgb,1);} float4 maskpix(V i):SV_Target{uint w,h;tex.GetDimensions(w,h);uint2 xy=min(uint2(saturate(i.uv)*float2(w,h)),uint2(w-1,h-1));float4 p=tex.Load(int3(xy,0));uint flags=(uint)round(p.a*255.0);if((flags&1u)==0u)discard;
-#ifdef KEEP_PANEL
- if(flags==131u)discard;
-
-#endif
- flags&=127u;
- // Opaque replacement at mesh hits. No sample of the original scene.
- float3 t=p.rgb*p.rgb;
+Texture2D<float3> scene97:register(t1); Texture2D tex:register(t0); SamplerState smp:register(s0); struct V{float4 p:SV_Position;float2 uv:TEXCOORD0;}; V vert(uint id:SV_VertexID){V o;o.uv=float2((id<<1)&2,id&2);o.p=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;} float4 pix(V i):SV_Target{return float4(tex.Sample(smp,i.uv).rgb,1);} float4 fullpix(V i):SV_Target{uint w,h;tex.GetDimensions(w,h);uint2 xy=min(uint2(saturate(i.uv)*float2(w,h)),uint2(w-1,h-1));float4 p=tex.Load(int3(xy,0)); float3 t=p.rgb*p.rgb;
  float3 lit=t/max(.045,1-t);
  return float4(lit,1);
 })";
   ComPtr<ID3DBlob> vb,pb;if(FAILED(compile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"vert","vs_5_0",0,0,&vb,nullptr))||FAILED(compile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"pix","ps_5_0",0,0,&pb,nullptr)))return false;
   if(FAILED(dev->CreateVertexShader(vb->GetBufferPointer(),vb->GetBufferSize(),nullptr,&vs))||FAILED(dev->CreatePixelShader(pb->GetBufferPointer(),pb->GetBufferSize(),nullptr,&ps)))return false;
-  ComPtr<ID3DBlob> hb;if(FAILED(compile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"maskpix","ps_5_0",0,0,&hb,nullptr))||FAILED(dev->CreatePixelShader(hb->GetBufferPointer(),hb->GetBufferSize(),nullptr,&hybrid)))return false;
-  D3D_SHADER_MACRO defs[]={{"KEEP_PANEL","1"},{nullptr,nullptr}};
-  hb.Reset();if(FAILED(compile(code,sizeof(code)-1,nullptr,defs,nullptr,"maskpix","ps_5_0",0,0,&hb,nullptr))||FAILED(dev->CreatePixelShader(hb->GetBufferPointer(),hb->GetBufferSize(),nullptr,&panelPS)))return false;
+  ComPtr<ID3DBlob> hb;if(FAILED(compile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"fullpix","ps_5_0",0,0,&hb,nullptr))||FAILED(dev->CreatePixelShader(hb->GetBufferPointer(),hb->GetBufferSize(),nullptr,&hybrid)))return false;
   D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.ComparisonFunc=D3D11_COMPARISON_NEVER;sd.MaxLOD=D3D11_FLOAT32_MAX;sd.MaxAnisotropy=1;
   D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
   D3D11_DEPTH_STENCIL_DESC dd{};dd.StencilReadMask=dd.StencilWriteMask=0xff;dd.DepthFunc=D3D11_COMPARISON_ALWAYS;dd.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;dd.FrontFace.StencilFunc=dd.BackFace.StencilFunc=D3D11_COMPARISON_ALWAYS;dd.FrontFace.StencilFailOp=dd.FrontFace.StencilDepthFailOp=dd.FrontFace.StencilPassOp=dd.BackFace.StencilFailOp=dd.BackFace.StencilDepthFailOp=dd.BackFace.StencilPassOp=D3D11_STENCIL_OP_KEEP;

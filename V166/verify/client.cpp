@@ -39,7 +39,7 @@ int main(){
    if(c.data->status!=5)return 5;unsigned hits=0;
    for(unsigned j=3;j<sync100::imageBytes;j+=4)hits+=c.data->rgba[j]&1;
    for(unsigned j=3;j<sync100::imageBytes;j+=4){
-    unsigned v=c.data->rgba[j];if(v==131)continue;if(v==69){if(!(n%3))return 8;exterior++;continue;}if(v&&(!(v&1)||v<3||v>67))return 3;
+    unsigned v=c.data->rgba[j];if(v==69){if(!(n%3))return 8;exterior++;continue;}if(v&&(!(v&1)||v<3||v>67))return 3;
    }
    if(n%3&&before==exterior)return 17;
    if(n==2){auto out=fopen("example.raw","wb");if(out){fwrite(c.data->rgba,1,sync100::imageBytes,out);fclose(out);}}

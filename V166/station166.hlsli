@@ -1,5 +1,5 @@
 // V147 camera-space volumes. Convert directions to ship space for the shared TLAS.
-static const uint emitter166=2560*1440*24,probe166=emitter166+1312,header166=probe166+55296;
+static const uint emitter166=2560*1440*28,probe166=emitter166+1312,header166=probe166+55296;
 float3 eye166(){return (nearH.xyz-farH.xyz)/nearH.w;}
 float3 view166(float3 x){return float3(dot(x,normalize(ax.xyz)),dot(x,normalize(ay.xyz)),dot(x,normalize(farH.xyz)));}
 float3 ship166(float3 x){return normalize(ax.xyz)*x.x+normalize(ay.xyz)*x.y+normalize(farH.xyz)*x.z;}
