@@ -14,30 +14,15 @@ V163 zeigte im Spiel erstmals den Piloten zusammen mit beiden animierten Seitena
 
 Dieses Repository archiviert Quellcode und Testanleitungen. Für den Betrieb sind eine vorbereitete Windows-Umgebung, die eigene Spielinstallation und lokal erfasste Daten erforderlich. Ein frischer Klon enthält kein startfertiges Mod-Paket.
 
-## Frühere Versionen V150 und V147
+## Versionsübersicht
 
-| | V150 – Live-Cockpit | V147 – Szenenaufnahme |
-| --- | --- | --- |
-| Geometrie | 33 bekannte starre Cockpit-Meshes des Testschiffs | Tiefenmesh der sichtbaren Szene und zugeordnete Geometrie |
-| Ausgabe | 2560 × 1440, DLSS Ray Reconstruction auf 3840 × 2160 | Einzelbild bis 3840 × 2160, optional kurze native Vorschau |
-| Außenwelt | Elite zeichnet Station, Himmel und Himmelskörper | HDR-Hintergrund aus dem Spiel vor dem ersten HUD-Draw |
-| HUD | Elite zeichnet HUD und Hologramme nach dem Cockpit | Nativ im Spiel oder geschätzte Übertragung der aufgezeichneten HUD-Pässe für die externe Vorschau |
-| Teststand | GPU, Compositor und Kamerawiedergabe geprüft | Sonne links und beleuchteter Planet rechts im Spielbild bestätigt. Die externe HUD-Korrektur wurde danach offline geprüft |
+| Version | Verwendung |
+| --- | --- |
+| [V165](V165/README.md) | Aktueller Qualitätstest. 24 von 24 Posen im isolierten Stations-Replay auf einer RTX 5090. Live-Prüfung steht aus. |
+| [V164](V164/README.md) | Im Spiel mit GPU-Eingang getestet. Rückwechsel über ZurueckZuV164.cmd im lokalen V165-Paket. |
+| [V147](V147/) | Externer Renderer als Referenz für Licht, Atmosphäre und Materialien. |
 
-### V150 auf dem eingerichteten Testrechner
-
-1. Elite vollständig beenden. Im Laufzeitordner `E:\KI\EDPT\DOT\V150` die Datei `LiveAktivieren.cmd` starten. Sie wechselt die lokale Spiel-DLL nach Prüfung der Hashwerte und der vorhandenen Sicherung.
-2. `RayReconstruction.cmd` starten und auf „Bildkanal aktiv“ warten. `Kombi.cmd` und `Start.cmd` verwenden ebenfalls Ray Reconstruction mit integrierter Skalierung. `DLSS.cmd` startet Super Resolution ohne Ray Reconstruction.
-3. Elite starten, angedockt im Cockpit einmal **F10** für die Kamera und anschließend **F11** für den Ersatz drücken. Im Konsolenfenster auf „ERSATZ AKTIV“ und ansteigende Bildzähler achten.
-4. Zum Beenden zuerst **F11**, dann **F10** und im Konsolenfenster **Strg+C** drücken. Nach dem Beenden von Elite stellt `ZurueckZuV147.cmd` den Himmelstest wieder her. `ZurueckZuV144.cmd` führt zum älteren Spielmodul. `Original.cmd` verwendet die lokale V7.12-Sicherung.
-
-Nur einen Worker gleichzeitig starten. Bei unerwarteten Prüfsummen den Wechsel abbrechen. Die [Bedienhinweise für V150](V150/README.txt) beschreiben den lokalen Aufbau.
-
-### Was V150 bereits leistet
-
-Die erkannten Cockpit-Draws einschließlich der Displayflächen werden bei aktiver Zuordnung unterdrückt. DXR-Treffer bestimmen die sichtbaren Flächen. Der Shader übernimmt Materialparameter aus der V147-Aufnahme, wenn Position, Tiefe und Normale passen. Für andere Flächen nutzt er die Mesh-Texturen. Die Beleuchtung kombiniert die aktuelle Sonnenrichtung mit gespeicherten Lichtprofilen und verfolgten Lichtpfaden.
-
-Das Verfahren ist auf die bekannte Geometrie begrenzt. Bei einer fehlenden Zuordnung oder längerem Ausfall des Workers kann Elite das Originalcockpit wieder zeichnen. Seitliche Materialübergänge, die Animation kleiner Displays und die Abdeckung aller Draws müssen im Spiel geprüft werden. Der Sonnenradius für andere Systeme ist eine Schätzung.
+Der frühere Cockpit-Renderer [V150](https://github.com/HaareistNase/EDPT/tree/ef2256fbd6358b6b77bbe3d8ab97f34ac65a863e/V150) ist über die Versionsgeschichte abrufbar.
 
 ### V147 für Aufnahmen
 
