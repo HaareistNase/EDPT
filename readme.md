@@ -1,16 +1,16 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V165 – Stationsbeleuchtung und Bildqualität
+## V166 – Stationslicht aus V147 im Live-Renderer
 
 EDPT erweitert [EDPE](https://github.com/filispeen/EDPE) und baut auf Vorarbeiten von [ED-UP](https://github.com/characterecho-sean/ed-unofficial-patch) auf. Siehe [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md).
 
-V163 zeigte im Spiel erstmals den Piloten zusammen mit beiden animierten Seitenanzeigen. V164 erhöht das dynamische Raster von 1920 × 1080 auf 2560 × 1440, nutzt die Umgebungsbeleuchtung auch für Metalle und überträgt die Eingabe nach Möglichkeit direkt zwischen D3D11 und D3D12. DLSS Ray Reconstruction rekonstruiert das Bild auf 3840 × 2160.
+**V166 ist der aktuelle Live-Test.** Der Renderer liest die Punkt- und Spotlichter des Spiels, berechnet ihre Abschattung mit DXR und passt die indirekte Beleuchtung an die verbleibende gemessene Lichtenergie an. Die Lichtmessung ersetzt die pauschale Aufhellung aus V165. Für nahe Flächen wird der Lichtbeitrag des zuletzt gezeichneten HUD berücksichtigt.
 
-**V165 ist der nächste Live-Test.** Vier versetzte DXR-Durchläufe je dynamischem Frame, gefilterte Tiefen- und Materialwerte sowie die Lichtmessung aus V147 sollen feine Details und Beleuchtung im Stationsinneren verbessern. Die Lichtmessung verwendet nur die Änderung während des Lichtpasses. Der Renderer gruppiert sichtbare Strahler und prüft ihre Sichtbarkeit mit DXR. Der 4K-Rückweg läuft weiterhin über den Hauptspeicher.
+Die Verfahren aus V147 laufen mit dem dynamischen Tiefengitter, vier versetzten DXR-Durchläufen und DLSS Ray Reconstruction von 2560 × 1440 auf 3840 × 2160. Für die Lichtanpassung und die 4K-Ausgabe wird Hauptspeicher genutzt. Bildqualität hat hier Vorrang vor Bildrate.
 
 33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. An Fehlstellen und beim fernen Himmel bleibt die Spielausgabe sichtbar. Elite zeichnet das HUD und die Seitenanzeigen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
 
-[Bedienung und Rückwechsel](V165/README.md) · [Datenfluss und Tests](agentens.md)
+[Bedienung und Rückwechsel](V166/README.md) · [Datenfluss und Tests](agentens.md)
 
 Dieses Repository archiviert Quellcode und Testanleitungen. Für den Betrieb sind eine vorbereitete Windows-Umgebung, die eigene Spielinstallation und lokal erfasste Daten erforderlich. Ein frischer Klon enthält kein startfertiges Mod-Paket.
 
@@ -18,7 +18,8 @@ Dieses Repository archiviert Quellcode und Testanleitungen. Für den Betrieb sin
 
 | Version | Verwendung |
 | --- | --- |
-| [V165](V165/README.md) | Aktueller Qualitätstest. 24 von 24 Posen im isolierten Stations-Replay auf einer RTX 5090. Live-Prüfung steht aus. |
+| [V166](V166/README.md) | 457 Punktlichter und 98 Spots in der Testaufnahme gegen V147 geprüft. 24 von 24 Replay-Posen auf einer RTX 5090. Live-Prüfung steht aus. |
+| [V165](V165/README.md) | Letzter im Spiel getesteter Stand. Rückwechsel über ZurueckZuV165.cmd im lokalen V166-Paket. |
 | [V164](V164/README.md) | Im Spiel mit GPU-Eingang getestet. Rückwechsel über ZurueckZuV164.cmd im lokalen V165-Paket. |
 | [V147](V147/) | Externer Renderer als Referenz für Licht, Atmosphäre und Materialien. |
 

@@ -2,7 +2,16 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## Aktueller Stand
+## Aktueller Stand V166
+
+[Weg zum Live-Test](V166/README.md) · [Beleuchtungsreferenz V147](V147/)
+
+1. Die vier Draw-Hooks erkennen den Lichtpass. Die beiden instanzierten Varianten kopieren zusätzlich die VS-b2-Konstanten und die aktiven VB1- oder VS-t0-Bereiche über src/volume166.h. Maximal 128 Batches und 2 MiB Rohdaten pro Frame. Der Transport zwischen Spiel, Python und DXR ist versionsgebunden.
+2. lights166.py dekodiert die Lampen, schätzt die Leistung aus dem Lichtzuwachs, zieht den direkten Anteil ab und passt zwei Schichten gerichteter Lichtproben an. Die Tabelle enthält zusätzlich Emissionsgruppen und projizierte HUD-Lichter. Der Worker hängt sie im GPU-Puffer an das Gitter an. station166.hlsli transformiert die Lichtstrahlen aus dem Kameraraum in den Schiffsraum.
+3. fixture166.py vergleicht alle dekodierten Werte mit V147/lamps.py. In der lokalen Aufnahme stimmen 457 Punkte und 98 Spots überein. verify/volumecheck.h prüft die acht D3D11-Batches bytegenau und die getrennte HUD-Messung mit einem Testsignal. Das Stations-Replay enthält keinen nativen HUD-Pass und keine Nahgeometrie des Piloten. Die 24 Posen sind kein Test der Live-Erkennung.
+4. Im Spiel die Lampenzähler in Live166.log und die Lichtpasserkennung prüfen. Im Hangar mit F11 die Rückwand, schwarze Flecken am Rahmen, Reflexionen und die bewegten Anzeigen vergleichen. V165 als Rückfall erhalten.
+
+## Archiv V165
 
 V165 hat das lokale Replay mit 24 Posen bestanden. Im Spiel steht der Test noch aus. V164 bleibt der Rückfall. Siehe [Bedienung](V165/README.md).
 
@@ -33,10 +42,10 @@ Die Aufnahme `18364_22187_1804484` enthält den vom Nutzer bestätigten Himmel m
 
 ## Quellarchiv und lokale Abhängigkeiten
 
-Das GitHub-Repository enthält die EDPT-Änderungen und die für V147, V164 und V165 verwendeten Komponenten. Es ist kein vollständiger Spiegel des Arbeitsrechners. Für die Weiterentwicklung die lokalen Originalverzeichnisse erhalten.
+Das GitHub-Repository enthält die EDPT-Änderungen und die für V147, V164, V165 und V166 verwendeten Komponenten. Es ist kein vollständiger Spiegel des Arbeitsrechners. Für die Weiterentwicklung die lokalen Originalverzeichnisse erhalten.
 
 1. Als Basis dient [EDPE e8702e4](https://github.com/filispeen/EDPE/tree/e8702e40c3f505cb09f6f29fa1f650aa2172634d). Der lokale Folgecommit `f861e6cf2a97b30db4049f3c2b7937d4cd7e7809` ergänzte den Census und die Streamline-Bedingung. Das Archiv enthält die geänderten Dateien und `streamline-guard.patch`. Je Zielstand die EDPT-Dateien aus dessen `src` über eine eigene EDPE-Arbeitskopie legen. Unveränderte Header, die DEF-Datei und das EDPE-Buildsystem kommen aus der Basis. Die Versionsordner getrennt halten.
-2. Für den DLL-Bau werden EDPE-Objekte, EDPE_CORE, EDPE_IMGUI, Windows SDK und die externen ImGui- und FidelityFX-Bibliotheken benötigt. Die lokalen Skripte `V165/incremental.cmd`, `V147/capture.cmd` und `objects97.rsp` setzen bestehende Builds unter `E:\KI\EDPT\EDPE\build`, `V110build` bzw. `V121build` voraus. Vor einem Neuaufbau Pfade prüfen und das modifizierte D3D11-Proxy-Objekt mitbauen.
-3. `V147/build.cmd` baut die DXR-Worker. `V165/neural.cmd` benötigt das separat installierte NVIDIA DLSS SDK unter `NVIDIA_DLSS` neben V165. Die zugehörigen NGX-Laufzeit-DLLs werden lokal benötigt. Nach einem eigenen Build die Hashwerte in `wechsel.py` mit den geprüften Artefakten abgleichen.
+2. Für den DLL-Bau werden EDPE-Objekte, EDPE_CORE, EDPE_IMGUI, Windows SDK und die externen ImGui- und FidelityFX-Bibliotheken benötigt. Die lokalen Skripte `V166/incremental.cmd`, `V147/capture.cmd` und `objects97.rsp` setzen bestehende Builds unter `E:\KI\EDPT\EDPE\build`, `V110build` bzw. `V121build` voraus. Vor einem Neuaufbau Pfade prüfen und das modifizierte D3D11-Proxy-Objekt mitbauen.
+3. `V147/build.cmd` baut die DXR-Worker. `V166/neural.cmd` benötigt das separat installierte NVIDIA DLSS SDK unter `NVIDIA_DLSS` neben V166. Die zugehörigen NGX-Laufzeit-DLLs werden lokal benötigt. Nach einem eigenen Build die Hashwerte in `wechsel.py` mit den geprüften Artefakten abgleichen.
 4. `EDPT_DOT` verweist standardmäßig auf `E:\KI\EDPT\DOT`. Die Python-Hilfen unter `geometry` und `scene` gehören in die entsprechende DOT-Struktur. `run.py` benötigt unter anderem `geometry/simulation`, den benachbarten SHARED-Texturcache, ältere Routing- und Tangentenarchive sowie pro Profil die lokalen fill-, lights- und probe-Dateien. `EDPT91_REFS` legt den Ordner der Referenzbilder für die Kalibrierung fest.
 5. Die Git-Auswahl schließt Spiel-DLLs, SDKs, Aufnahmen, Kamera-Replays, Mesh- und Texturarchive, Lichtprofile, Buildprodukte und Protokolle aus. Die Original-Lizenztexte bleiben unter `licenses` erhalten. Vor jedem Push die vorgemerkten Dateien kontrollieren.

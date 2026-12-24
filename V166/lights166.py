@@ -1,0 +1,237 @@
+"""V147 light extraction, fitting and tile lists for a single live frame."""
+import numpy as np
+import struct
+from pathlib import Path
+SURFACE=796+3840*2160*4
+INPUT=SURFACE+2560*1440*24+8
+OUTPUT=INPUT+2097152
+HUD=OUTPUT+8388608+4
+SIZE=HUD+259201*4+4
+
+def tiles(lights,fov,aspect):
+    # Four side planes per tile. The radius is tested against normalized planes.
+    t=np.tan(np.radians(fov/2))
+    x,y,z,r=lights[:,:4].T
+    def sides(a,edges):
+        d=(a[None,:]-edges[:,None]*z)/np.sqrt(1+edges[:,None]**2)
+        return (d[:-1]>=-r)&(d[1:]<=r)
+    horiz=sides(x,np.linspace(-t*aspect,t*aspect,33))
+    vert=sides(-y,np.linspace(-t,t,19))
+    return [np.flatnonzero(row&col) for row in vert for col in horiz]
+
+def pack(lights,lists):
+    header=np.zeros((576,2),'<u4')
+    ids=np.concatenate(lists).astype('<u4')
+    header[:,1]=[len(v) for v in lists]
+    header[:,0]=header[:,1].cumsum()-header[:,1]
+    return header.tobytes()+ids.tobytes()+lights.astype('<f4').tobytes()
+
+def estimate(lights,lists,fov,depth,normal,e,base):
+    # Fit one exposure scale against the observed light increment, then remove
+    # the estimated diffuse component from the low-frequency probe fit.
+    H,W=depth.shape
+    scale=2*np.tan(np.radians(fov/2))/H
+    z=.025/np.maximum(depth,2.5e-7)
+    y,x=np.indices((H,W))
+    p=np.stack(((x+.5-W/2)*scale*z,(H/2-y-.5)*scale*z,z),2).astype('f')
+    n=normal[:,:,1:].astype('f')
+    n[(p*n).sum(2)>0]*=-1
+    predicted=np.zeros_like(e)
+    for k,ids in enumerate(lists):
+        if not len(ids):continue
+        row,col=divmod(k,32)
+        s=np.s_[row*H//18:(row+1)*H//18,col*W//32:(col+1)*W//32]
+        lo=p[s].min((0,1))
+        hi=p[s].max((0,1))
+        bound=np.maximum(0,np.maximum(lo-lights[ids,:3],lights[ids,:3]-hi))
+        for j in ids[(bound**2).sum(1)<lights[ids,3]**2]:
+            src=lights[j]
+            delta=src[:3]-p[s]
+            dist2=np.einsum('ijk,ijk->ij',delta,delta)
+            inside=dist2<src[3]**2
+            if not inside.any():continue
+            q=np.maximum(.0001,dist2[inside])
+            cosine=np.maximum(0,(delta[inside]*n[s][inside]).sum(1)/np.sqrt(q))
+            weight=cosine*(1-(q/src[3]**2)**2)**2/np.maximum(q,max(.0001,src[7]**2))
+            if src[11]>0:
+                alignment=-(delta[inside]*src[8:11]).sum(1)/np.sqrt(q)
+                blend=np.clip((alignment-src[11])/(1-src[11]),0,1)
+                weight*=blend*blend*(3-2*blend)
+            predicted[s][inside]+=weight[:,None]*src[4:7]
+    pred=(predicted*base).mean(2)
+    obs=e.mean(2)
+    ok=(pred>1)&(obs>.0001)&(obs<5)&(depth>0)
+    factor=np.clip(np.percentile(obs[ok]/pred[ok],35),1e-6,.02) if ok.sum()>100 else 1/(256*4*np.pi)
+    lights[:,4:7]*=factor
+    return np.maximum(0,e-predicted*factor*base)
+def direction(bits):
+    # The low three bits select the signed dominant axis. Two signed ratios
+    # encode the remaining components in cyclic order.
+    k=bits.view('<i4')
+    axis=k&3
+    if np.any(axis==3):raise ValueError('Spot axis')
+    eye=np.eye(3)
+    v=eye[axis]*np.where(k[:,None]&4,-1,1)
+    v+=eye[(axis+2)%3]*(((k<<15)>>18)/8192)[:,None]
+    v+=eye[(axis+1)%3]*((k>>17)/16384)[:,None]
+    return v/np.linalg.norm(v,axis=1)[:,None]
+
+
+def decode(raw):
+    pos=0
+    records=[]
+    while pos+232<=len(raw):
+        size,count=struct.unpack_from('<II',raw,pos)
+        if size not in (32,48,112) or count>16384 or pos+232+size*count>len(raw):break
+        b=np.frombuffer(raw,'<f4',56,pos+8).reshape(14,4)
+        v=np.frombuffer(raw,'<f4',count*size//4,pos+232).reshape(count,size//4)
+        pos+=232+size*count
+        r=b[2:5,:3]
+        if not np.allclose(r@r.T,np.eye(3),atol=.001) or not np.isclose(b[12,3],.025):continue
+        point=size==32
+        xyz=(v[:,:3]-b[6:9,3])@r.T
+        rgb=((v[:,4 if point else 6,None].view('<u4')>>np.array([0,10,20]))&1023)/1023.
+        data=np.zeros((count,12),'<f4')
+        data[:,:3]=xyz
+        data[:,3]=v[:,3]
+        data[:,4:7]=rgb*v[:,5,None]
+        data[:,7]=v[:,6] if point else .04
+        keep=(v[:,3]>0)&(v[:,3]<1e5)&(v[:,5]>0)&(v[:,5]<1e10)&(rgb.max(1)>0)&(xyz[:,2]+v[:,3]>0)
+        if not point:
+            try:axis=direction(v[:,7])@r.T
+            except ValueError:continue
+            if size==112:keep &= np.linalg.norm(axis-v[:,20:23],axis=1)<.002
+            cs=v[:,8].copy().view('<f2').reshape(-1,2).astype('f')
+            keep &= (cs[:,0]>0)&(cs[:,0]<1)&(abs((cs*cs).sum(1)-1)<.002)
+            data[:,8:11]=axis
+            data[:,11]=cs[:,0]
+        records.append(data[keep&np.isfinite(data).all(1)])
+    return np.vstack(records) if records else np.empty((0,12),'<f4')
+
+def emitters(surface,fov):
+    # V147 image sectors and logarithmic depth bands, projected pixel area.
+    table=np.zeros((49,4),'<f4')
+    idx=np.flatnonzero(surface[:,:,4].ravel())
+    if not len(idx):return table.tobytes()
+    code=surface.reshape(-1,6)[idx,4]
+    e=((code[:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,None]
+    depth=surface.reshape(-1,6)[idx,0].view('f4')
+    z=.025/np.maximum(depth,1e-8)
+    keep=(e.max(1)>.05)&(depth<=1)&(z<50000)
+    idx,z,e=idx[keep],z[keep],e[keep]
+    if not len(idx):return table.tobytes()
+    y,x=divmod(idx,2560)
+    scale=2*np.tan(np.radians(fov/2))/1440
+    key=(np.floor(np.log2(z)*5).astype('i8')*64+x*16//2560)*64+y*10//1440
+    _,labels=np.unique(key,return_inverse=True)
+    wt=e.mean(1)
+    total=np.bincount(labels,weights=wt)
+    dx=x-(np.bincount(labels,weights=x*wt)/total)[labels]
+    dy=y-(np.bincount(labels,weights=y*wt)/total)[labels]
+    order=np.lexsort((dx*dx+dy*dy,labels))
+    rep=order[np.r_[True,np.diff(labels[order])!=0]]
+    power=np.array([np.bincount(labels,weights=c*(scale*z)**2) for c in e.T]).T
+    rank=np.argsort(-power.mean(1)/z[rep]**2)
+    near=z[rep[rank]]<10
+    ids=np.r_[rank[near][:16],rank[~near][:32]]
+    table[0,0]=len(ids)
+    table[1:1+len(ids),0]=idx[rep[ids]]
+    table[1:1+len(ids),1:]=power[ids]
+    return table.tobytes()
+
+def unpack26(raw):
+    def f(m,w):
+        return (((m&((1<<(w+5))-1))<<(10-w)).astype('<u2')).view('<f2').astype('f')
+    return np.nan_to_num(np.stack([f(raw,6),f(raw>>11,6),f(raw>>22,5)],-1),nan=0,posinf=0)
+
+def instruments(hud,depth,fov):
+    table=np.zeros((33,4),'<f4')
+    if hud is None:return table.tobytes()
+    color,mask=hud
+    height,width=mask.shape
+    scale=2*np.tan(np.radians(fov/2))/height
+    groups=[]
+    y,x=np.where(mask)
+    energy=(color[y,x].astype('f')/255)**2.2
+    bins=(y*5//height)*9+x*9//width
+    for key in np.unique(bins):
+        idx=bins==key
+        weights=energy[idx].sum(1)
+        if weights.sum()<=0:continue
+        cx,cy=np.average(x[idx],weights=weights),np.average(y[idx],weights=weights)
+        zbuf=depth[y[idx],x[idx]]
+        valid=zbuf[np.isfinite(zbuf)&(zbuf>.0025)]
+        z=min(1.,.8*.025/np.median(valid)) if valid.size else 1.
+        area=(scale*z)**2
+        flux=energy[idx].sum(0)*area*12
+        groups.append((flux.sum(),[(cx+.5-width/2)*scale*z,(height/2-cy-.5)*scale*z,z,max(.0025,area*idx.sum()/np.pi)],flux))
+    for j,(_,pos,power) in enumerate(sorted(groups,key=lambda g:-g[0])[:16]):
+        table[0,0]+=1
+        table[1+j*2]=pos
+        table[2+j*2,:3]=power
+    return table.tobytes()
+
+def spill(mem,surface,fov):
+    if not struct.unpack_from('<I',mem,HUD)[0]:return bytes(528)
+    from PIL import Image,ImageFilter
+    raw=np.frombuffer(mem,'<u4',259200,HUD+4).reshape(2,270,480)
+    d=np.maximum(0,unpack26(raw[1])-unpack26(raw[0]))
+    peak=d.max(2)
+    level=Image.fromarray(np.uint8(255*np.minimum(peak*6,1)**.45))
+    smooth=np.asarray(level.filter(ImageFilter.BoxBlur(2)),dtype='f')
+    mask=((np.asarray(level,dtype='f')>smooth+9)&(peak>.004))|(peak>.075)
+    color=np.rint(255*np.clip(d*9,0,1)**(1/2.2)).astype('u1')
+    y,x=np.indices((270,480))
+    depth=surface[((y+.5)*1440/270).astype(int),((x+.5)*2560/480).astype(int),0].view('f4')
+    return instruments((color,mask),depth,fov)
+
+def prepare(mem,cam,fixture=None):
+    if not struct.unpack_from('<I',mem,SURFACE-4)[0]:return 'ohne Gitter'
+    size=min(2097148,struct.unpack_from('<I',mem,INPUT)[0])
+    data=decode(fixture if fixture is not None else mem[INPUT+4:INPUT+4+size])
+    fov=np.degrees(2*np.arctan(np.linalg.norm(np.frombuffer(cam,'<f4')[4:7])))
+    surface=np.frombuffer(mem,'<u4',2560*1440*6,SURFACE).reshape(1440,2560,6)
+    a=surface[4::8,4::8].copy()
+    d=a[:,:,0].view('f4')
+    code=a[:,:,5]
+    e=((code[:,:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,:,None]
+    H,W=d.shape
+    y,x=np.indices((H,W))
+    count=1152
+    table=np.zeros((count,3,4),'<f4')
+    base=((a[:,:,2,None]>>np.array([0,8,16]))&255)/255.
+    u=((a[:,:,1,None]>>np.array([10,20]))&1023)/1023.-.5
+    rr=(u*u).sum(2)
+    normals=np.dstack((np.ones_like(rr),u*np.sqrt(np.maximum(0,16-64*rr))[:,:,None],8*rr-1))
+
+    valid=(d>=.025/100000)&(d<=1)&(base.max(2)>.045)&np.isfinite(e).all(2)
+    ids=((d<.0025)*576+(y*18//H)*32+x*32//W)[valid]
+    order=ids.argsort()
+    dirs=normals[valid][order]
+    def fit(values):
+        irradiance=np.minimum(values[valid]/np.maximum(.08,base[valid]),6)[order]
+        starts=np.r_[0,np.bincount(ids,minlength=count).cumsum()]
+        for k in range(count):
+            sl=slice(starts[k],starts[k+1])
+            q=dirs[sl]
+            if len(q)<8:continue
+            reg=np.diag([.01,.08,.08,.08])*len(q)
+            table[k]=np.linalg.solve(q.T@q+reg,q.T@irradiance[sl]).T
+        # Scale only the linear irradiance, after fitting and lamp subtraction.
+        return (table * 0.5).tobytes()
+
+    points=data[data[:,11]==0]
+    spots=data[data[:,11]>0]
+    lists=tiles(points,fov,W/H)
+    cones=tiles(spots,fov,W/H)
+    for lights,groups in [(points,lists),(spots,cones)]:
+        if len(lights):e=estimate(lights,groups,fov,d,normals,e,base)
+    hud=spill(mem,surface,fov)
+    groups=int(struct.unpack_from("<f",hud)[0])
+    sources=bytearray(emitters(surface,fov))
+    struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
+    packet=sources+hud+fit(e)+pack(np.vstack([points,spots]),[np.r_[a,b+len(points)] for a,b in zip(lists,cones)])
+    if len(packet)>8388608:raise ValueError('Lamp packet overflow')
+    struct.pack_into('<I',mem,OUTPUT,len(packet))
+    mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet
+    return f'Punkte {len(points)} Spots {len(spots)} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'

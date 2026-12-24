@@ -1,0 +1,140 @@
+#include <DirectXPackedVector.h>
+#include <windows.h>
+#include <cassert>
+#include <vector>
+#include "../src/edpt_compositor_v74.h"
+using namespace edpt_compositor74;
+constexpr GUID kEdpeShaderHashGuid =
+    {0x761fe44e, 0x16ab, 0x4e3f, {0x8c, 0xa5, 0xe5, 0x21, 0xf6, 0x11, 0x4d, 0x6a}};
+bool isConfirmedShipCockpitHudPair(std::uint64_t vs_hash, std::uint64_t ps_hash) {
+    // Ship-cockpit holographic instrumentation whose presence proves an active ship
+    // cockpit (as opposed to on-foot suit HUD / menus using kGuiText/kUiWidget).
+    if (vs_hash == 0x81216C77F90DEDD6ull || vs_hash == 0x9A80F437CC6C9D3Cull || // Cockpit holo panels (stock lit A2965EC2 / 2A24AB58, EDHM 16F88966, unlit B4786E0A, text 41B9D7B2, icons B357E4E5, radar sweep C610FB6F, AB82734F)
+        vs_hash == 0x1989E6D3B405FDE0ull || // Cockpit holo panels (DisableGuiEffects variant PS EAB8A1C95A13FFBE)
+        vs_hash == 0x925ACEDA0153AA5Bull || // Planetary / Orbital Cruise shadowless holo panels (kUiVsHoloNoShadow)
+        vs_hash == 0xDF3503CD07F9B10Cull || // Radar disc & stalks hologram family (kHoloFamiliesTake)
+        vs_hash == 0x5453D19B6D362364ull || // Radar stalks hologram family (kHoloFamiliesTake)
+        vs_hash == 0x44DDCDEBAEA137D8ull || // Radar hologram family
+        vs_hash == 0xA2C2D5510BF1926Dull || // Radar contact hologram family 1 (kHoloFamiliesTake)
+        vs_hash == 0x9B34C331902DC1EDull || // Radar contact hologram family 2 (kHoloFamiliesTake)
+        vs_hash == 0x9611A454527F7FEBull || // Radar contact hologram family 3 (kHoloFamiliesTake)
+        vs_hash == 0xB932058F26B76691ull) { // Radar contact hologram family 4 (kHoloFamiliesTake)
+        return true;
+    }
+    return ((vs_hash == 0x2CECEC3065EF0D4Aull && ps_hash == 0xA4D03619D631B186ull) ||
+            (vs_hash == 0x0465548F9DE478A3ull && ps_hash == 0x59A23EE4E4F29063ull)) || // Cockpit HUD stencil setup & frosted panel backdrops (A4D03619 / 59A23EE4; color draws pass through to Cobra HDR scene)
+           (vs_hash == 0xF8D8A92E96419901ull && ps_hash == 0x16196F69ADE35E77ull) || // Hologram icon core (kHoloFamiliesTake)
+           (vs_hash == 0x1989B75BF034ECC3ull &&
+            (ps_hash == 0xDB79AE788E049DFDull || ps_hash == 0x0082491602416C98ull)) || // Radar contact triangles & elevation stalks
+           ((vs_hash == 0xC7FA0C0F5DD49180ull || vs_hash == 0x922068CF3AB866A7ull) &&
+            ps_hash == 0x6EEF165A350DA30Full) || // Orbit / exclusion lines (kOrbitLines)
+           (vs_hash == 0xA47A3315FFF5E2E4ull && ps_hash == 0x869FFF43E875906Eull) || // Supercruise speed/distance bars (kSupercruiseBars)
+           (vs_hash == 0x27CC03C6B975C020ull && ps_hash == 0xE477BE9350D37DBBull) || // Cockpit 3D curved holo panel (parallax, stencil 0x04)
+           (vs_hash == 0x320587120A79EEC0ull && ps_hash == 0x5BEB7F1695E118C3ull);   // Cockpit HUD panel overlay (stencil == 0x04)
+}
+
+static void composeBeforeShipHud97(ID3D11DeviceContext* context) noexcept {
+ auto& compositor=edpt_compositor74::state;
+ if(!compositor.armed||context!=compositor.ctx.Get())return;
+ try {
+  Microsoft::WRL::ComPtr<ID3D11VertexShader> vertex;
+  context->VSGetShader(&vertex,nullptr,nullptr);
+  UINT64 vs=0,ps=0;UINT size=sizeof(vs);
+  if(!vertex||FAILED(vertex->GetPrivateData(kEdpeShaderHashGuid,&size,&vs))||!vs)return;
+  // Orbit paths and supercruise bars alone do not prove a cockpit HUD.
+  if(vs==0xC7FA0C0F5DD49180ull||vs==0x922068CF3AB866A7ull||vs==0xA47A3315FFF5E2E4ull)return;
+  if(!isConfirmedShipCockpitHudPair(vs,0)&&vs!=0x2CECEC3065EF0D4Aull&&vs!=0x0465548F9DE478A3ull&&
+     vs!=0xF8D8A92E96419901ull&&vs!=0x1989B75BF034ECC3ull&&vs!=0x27CC03C6B975C020ull&&vs!=0x320587120A79EEC0ull)return;
+  Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
+  context->PSGetShader(&pixel,nullptr,nullptr);
+  size=sizeof(ps);
+  if(!pixel||FAILED(pixel->GetPrivateData(kEdpeShaderHashGuid,&size,&ps)))return;
+  if(ps&&isConfirmedShipCockpitHudPair(vs,ps))compositor.beforeHud(context,vs,ps);
+ } catch(...){compositor.armed=false;}
+}
+
+
+int main(){
+ Continuity101 test;
+ for(int i=1;i<=3;i++)assert(!test.decide(true,i));
+ assert(test.decide(true,4));
+ for(int i=0;i<100;i++){
+  assert(test.decide(false,10+30*i));assert(test.decide(false,20+30*i));
+  assert(test.decide(true,30+30*i));
+ }
+ assert(!test.decide(false,3100));
+ for(int i=0;i<4;i++)assert(test.decide(true,3110+i)==(i==3));
+ assert(test.decide(false,3120)&&test.decide(false,3130)&&!test.decide(false,3140));
+ for(int i=0;i<10;i++){assert(!test.decide(true,3150+2*i));assert(!test.decide(false,3151+2*i));}
+ puts("Continuity PASS");
+ State latch;latch.calibrated=latch.prior=true;
+ for(int i=1;i<=4;i++)latch.continuity.decide(true,i);
+ for(int i=5;i<=4052;i++){
+  latch.identified=false;
+  bool early=(i%4)!=0;
+  bool paired=true;
+  for(int j=0;j<198;j++)assert(latch.begin102(j?false:early||paired,i));
+  latch.continuity.decide(true,i);
+ }
+ latch.identified=false;assert(!latch.begin102(false,4053));assert(!latch.begin102(true,4053));
+ latch.identified=false;assert(!latch.begin102(true,4300));
+ puts("Frame latch PASS");
+
+ ComPtr<ID3D11Device>d;ComPtr<ID3D11DeviceContext> c;
+ assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&c)));
+ auto& s=edpt_compositor74::state; assert(s.init(d.Get()));
+#include "surfacecheck.h"
+ D3D11_TEXTURE2D_DESC t{};t.Width=768;t.Height=432;t.ArraySize=t.MipLevels=t.SampleDesc.Count=1;
+ t.Format=DXGI_FORMAT_R8G8B8A8_UNORM;t.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+ std::vector<UINT> pixels(768*432,0x05ff0040);
+ for(int y=0;y<432;y++){pixels[y*768]=0;pixels[y*768+7]=0x83ff0040;pixels[y*768+8]=0x03ff0040;pixels[y*768+50]=0x01ffffff;pixels[y*768+60]=0x15ffffff;}
+ D3D11_SUBRESOURCE_DATA data{pixels.data(),768*4,0};
+ assert(SUCCEEDED(d->CreateTexture2D(&t,&data,&s.local)));
+ assert(SUCCEEDED(d->CreateShaderResourceView(s.local.Get(),nullptr,&s.srv)));
+ t.Format=DXGI_FORMAT_R11G11B10_FLOAT;t.BindFlags=D3D11_BIND_RENDER_TARGET;
+ ComPtr<ID3D11Texture2D> scene,read;ComPtr<ID3D11RenderTargetView>rt;
+ assert(SUCCEEDED(d->CreateTexture2D(&t,nullptr,&scene)));
+ assert(SUCCEEDED(d->CreateRenderTargetView(scene.Get(),nullptr,&rt)));
+ t.Usage=D3D11_USAGE_STAGING;t.BindFlags=0;t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+ assert(SUCCEEDED(d->CreateTexture2D(&t,nullptr,&read)));
+ float base[]={.2f,.09f,.04f,1};c->ClearRenderTargetView(rt.Get(),base);
+ auto r=rt.Get();c->OMSetRenderTargets(1,&r,nullptr);
+ D3D11_VIEWPORT vp{0,0,768,432,0,1};c->RSSetViewports(1,&vp);
+ latch.srv=state.srv;
+ for(int i=4053;i<8053;i++){
+  latch.identified=false;
+  assert(latch.begin102(false,i));
+  latch.continuity.decide(true,i);
+ }
+ assert(latch.deferredProof==4000);
+ latch.identified=false;assert(!latch.begin102(false,8253));
+ puts("Deferred camera PASS");
+ auto& pipe=sync100::channel;
+ pipe.data=(sync100::Exchange*)VirtualAlloc(nullptr,sizeof(sync100::Exchange),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+ assert(pipe.data);
+ for(unsigned i=0;i<sync100::imageBytes;i+=4){
+  pipe.data->rgba[i]=64;pipe.data->rgba[i+1]=64;pipe.data->rgba[i+2]=64;pipe.data->rgba[i+3]=5;
+ }
+ s.rw=768;s.rh=432;s.good=s.armed=true;
+ s.beforeHud(c.Get(),1,1);
+ assert(s.calibrated&&!s.applied&&s.seen);
+ VirtualFree(pipe.data,0,MEM_RELEASE);pipe.data=nullptr;
+ s.armed=true;s.skipped=33;s.panelDraws=6;
+ c->VSSetShader(s.vs.Get(),nullptr,0);c->PSSetShader(s.ps.Get(),nullptr,0);
+ composeBeforeShipHud97(c.Get());assert(!s.applied);
+ UINT64 vh=0x81216C77F90DEDD6ull,ph=0xA2965EC2ull;
+ s.vs->SetPrivateData(kEdpeShaderHashGuid,8,&vh);s.ps->SetPrivateData(kEdpeShaderHashGuid,8,&ph);
+ composeBeforeShipHud97(c.Get());composeBeforeShipHud97(c.Get());assert(s.applied==1);
+
+ ComPtr<ID3D11RenderTargetView> restored;c->OMGetRenderTargets(1,&restored,nullptr);assert(restored.Get()==r);
+ ComPtr<ID3D11DeviceContext1> c1;assert(SUCCEEDED(c.As(&c1)));
+ D3D11_RECT hud{100,400,130,420};float orange[]={1,.4f,.02f,1};c1->ClearView(restored.Get(),orange,&hud,1);
+ c->CopyResource(read.Get(),scene.Get());D3D11_MAPPED_SUBRESOURCE m{};
+ assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+ auto row=(UINT*)((char*)m.pData+410*m.RowPitch);
+ printf("sky=%x cockpit=%x HUD=%x\n",row[0],row[20],row[101]);
+ assert(row[7]==row[0]&&row[8]!=row[0]);puts("DXR panel PASS");
+ assert(row[0]!=row[1] && row[50]==row[60] && row[50]!=row[0]);
+ assert(row[0]!=row[20]&&row[20]!=row[101]&&row[101]!=row[0]&&row[20]==row[140]);
+ c->Unmap(read.Get(),0);puts("PASS");
+}

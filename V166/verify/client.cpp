@@ -1,0 +1,52 @@
+#include <d3d11_4.h>
+#pragma comment(lib,"d3d11.lib")
+#include <windows.h>
+#include <cstdio>
+#include <cstddef>
+#include "channel.h"
+int main(){
+ ID3D11Device* dev=nullptr;ID3D11DeviceContext* dc=nullptr;ID3D11Device1* d1=nullptr;ID3D11Texture2D* tex=nullptr;
+ if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&dc))||FAILED(dev->QueryInterface(IID_PPV_ARGS(&d1))))return 11;
+ unsigned char raw[712];
+ FILE* file=fopen("poses.bin","rb");if(!file)return 1;
+ double d[]={0,1,0},rgb[]={1200,1100,900};
+ int n=0,ok=0;unsigned long long exterior=0;
+ while(fread(raw,1,712,file)==712){
+  auto& c=sync100::channel;
+  if(!c.open())return 6;
+  if(!n){
+   auto f=fopen("surface.bin","rb");if(!f||fread(c.data->surface,1,sizeof(c.data->surface),f)!=sizeof(c.data->surface))return 7;
+   fclose(f);
+   HRESULT hr=sync100::openGrid(d1,c.data,&tex);
+   printf("GPU share %08x\n",hr);if(FAILED(hr))return 12;
+   D3D11_TEXTURE2D_DESC desc164{};tex->GetDesc(&desc164);
+   desc164.MiscFlags=0;desc164.BindFlags=D3D11_BIND_UNORDERED_ACCESS;desc164.Format=DXGI_FORMAT_R8G8B8A8_UINT;
+   ID3D11Texture2D* local=nullptr;
+   if(FAILED(dev->CreateTexture2D(&desc164,nullptr,&local)))return 14;
+   dc->UpdateSubresource(local,0,nullptr,c.data->surface,61440,0);
+   dc->CopyResource(tex,local);
+   desc164.Width=desc164.Height=1;desc164.Usage=D3D11_USAGE_STAGING;desc164.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc164.BindFlags=0;
+   ID3D11Texture2D* tiny=nullptr;if(FAILED(dev->CreateTexture2D(&desc164,nullptr,&tiny)))return 15;
+   D3D11_BOX box{0,0,0,1,1,1};dc->CopySubresourceRegion(tiny,0,0,0,0,tex,0,&box);
+   D3D11_MAPPED_SUBRESOURCE mapped{};if(FAILED(dc->Map(tiny,0,D3D11_MAP_READ,0,&mapped)))return 16;
+   dc->Unmap(tiny,0);
+   D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT,0};ID3D11Query* done=nullptr;
+   if(FAILED(dev->CreateQuery(&desc,&done)))return 13;
+   dc->End(done);dc->Flush();while(dc->GetData(done,nullptr,0,0)==S_FALSE)Sleep(1);
+  }
+  c.data->world=n%3==2?0x164:n%3?0x160:0;
+  auto before=exterior;if(c.submit(raw,d,rgb)){
+   if(c.data->status!=5)return 5;unsigned hits=0;
+   for(unsigned j=3;j<sync100::imageBytes;j+=4)hits+=c.data->rgba[j]&1;
+   for(unsigned j=3;j<sync100::imageBytes;j+=4){
+    unsigned v=c.data->rgba[j];if(v==131)continue;if(v==69){if(!(n%3))return 8;exterior++;continue;}if(v&&(!(v&1)||v<3||v>67))return 3;
+   }
+   if(n%3&&before==exterior)return 17;
+   if(n==2){auto out=fopen("example.raw","wb");if(out){fwrite(c.data->rgba,1,sync100::imageBytes,out);fclose(out);}}
+   if(hits>0){ok++;c.data->applied++;}
+  }
+  n++;
+ }
+ printf("accepted %d of %d\n",ok,n);
+ printf("DXR exterior pixels %llu\n",exterior);return ok<15||!exterior;
+}

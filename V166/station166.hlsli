@@ -1,0 +1,187 @@
+// V147 camera-space volumes. Convert directions to ship space for the shared TLAS.
+static const uint emitter166=2560*1440*24,probe166=emitter166+1312,header166=probe166+55296;
+float3 eye166(){return (nearH.xyz-farH.xyz)/nearH.w;}
+float3 view166(float3 x){return float3(dot(x,normalize(ax.xyz)),dot(x,normalize(ay.xyz)),dot(x,normalize(farH.xyz)));}
+float3 ship166(float3 x){return normalize(ax.xyz)*x.x+normalize(ay.xyz)*x.y+normalize(farH.xyz)*x.z;}
+float2 tile166(float3 p){
+ return clamp((.5+.5*float2(p.x/length(ax.xyz),-p.y/length(ay.xyz))/max(.001,p.z))*float2(32,18),0,float2(31.999,17.999));
+}
+bool clear166(float3 p,float eps,float3 d,float reach){
+ if(reach<=eps)return false;
+ float3 x,n,face,glow;uint id;Mat m;float tr;
+ return !segment(eye166()+ship166(p),ship166(d),eps,reach,x,n,id,face,m,glow,false,tr)&&tr>.5;
+}
+float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V){
+ float3 h=normalize(L+V);
+ float nv=saturate(dot(N,V)),nl=saturate(dot(N,L)),nh=saturate(dot(N,h));
+ float r=max(.06,m.r),a2=r*r*r*r;
+ float den=nh*nh*(a2-1)+1;
+ float3 F=m.f0;
+ F=lerp(F,1,pow(1-saturate(dot(V,h)),5));
+ // Correlated Smith visibility and rough diffuse retroreflection.
+ float visibility=.5/max(.00001,nl*sqrt(a2+(1-a2)*nv*nv)+nv*sqrt(a2+(1-a2)*nl*nl));
+ float lh=saturate(dot(L,h)),edge=2*r*lh*lh-.5;
+ float diffuse=(1+edge*pow(1-nv,5))*(1+edge*pow(1-nl,5));
+ return nl*(m.diffuse*(1-F)*diffuse+F*a2*visibility/max(1e-9,den*den));
+}
+float3 cell166(int2 xy,uint layer,float3 n){
+ uint index=layer*576+clamp(xy.y,0,17)*32+clamp(xy.x,0,31);
+ uint a=probe166+48*index;
+ float4 b=float4(1,n);
+ return max(0,float3(dot(b,asfloat(surface16.Load4(a))),dot(b,asfloat(surface16.Load4(a+16))),dot(b,asfloat(surface16.Load4(a+32)))));
+}
+float3 ambient166(Mat m,float3 p,float3 n){
+
+ float2 uv=tile166(p)-.5;
+ int2 xy=int2(floor(uv));
+ float2 t=frac(uv);
+ uint z=p.z>10?1:0;
+ return m.diffuse*lerp(lerp(cell166(xy,z,n),cell166(xy+int2(1,0),z,n),t.x),
+                     lerp(cell166(xy+int2(0,1),z,n),cell166(xy+1,z,n),t.x),t.y);
+}
+float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
+
+ uint tile=uint(tile166(p).y)*32+uint(tile166(p).x);
+ uint header=header166;
+ uint2 span=surface16.Load2(header+tile*8);
+ if(span.y==0)return 0;
+ uint ids=header+576*8;
+ uint data=ids+4*(surface16.Load(header+575*8)+surface16.Load(header+575*8+4));
+ float3 sum=0;
+ [loop] for(uint j=0;j<span.y;j++){
+  uint a=data+48*surface16.Load(ids+4*(span.x+j));
+  float4 src=asfloat(surface16.Load4(a));
+  float3 delta=src.xyz-p;
+  float q=dot(delta,delta);
+  if(q>=src.w*src.w||q<=4*eps*eps||dot(delta,n)<=0)continue;
+  float3 L=delta*rsqrt(q);
+  float4 power=asfloat(surface16.Load4(a+16));
+  float r=q/(src.w*src.w),fall=1-r*r;
+  float4 cone=asfloat(surface16.Load4(a+32));
+  if(cone.w>0){
+
+   fall*=sqrt(smoothstep(cone.w,1,dot(-L,cone.xyz)));
+  }
+  float3 flux=power.xyz*fall*fall/max(q,max(.0001,power.w*power.w));
+  if(max(flux.r,max(flux.g,flux.b))<.00001)continue;
+  float3 raydir=delta-n*eps;
+  float reach=length(raydir)-eps;
+  if(reach<=eps)continue;
+  if(clear166(p+n*eps,eps,normalize(raydir),reach))sum+=flux*lit166(m,p,n,L,V);
+ }
+ return sum;
+}
+float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps){
+ uint addr=emitter166;
+ uint count=min(48u,(uint)asfloat(surface16.Load(addr)));
+ float3 sum=0;
+ [loop] for(uint j=1;j<=count;j++){
+  float4 data=asfloat(surface16.Load4(addr+j*16));
+  uint source=(uint)data.x;
+  float z=depth16(source);
+  float2 ndc=(float2(source%2560,source/2560)+.5)*float2(2./2560,-2./1440)+float2(-1,1);
+  float3 delta=float3(ndc*float2(length(ax.xyz),length(ay.xyz)),1)*z-p;
+  float dist=length(delta);
+  if(dist<4*eps)continue;
+  float3 l=delta/dist;
+  if(dot(l,n)<=0)continue;
+  float3 power=data.yzw/(3.14159265*dist*dist);
+  if(max(power.x,max(power.y,power.z))<.000005)continue;
+  float3 begin=p+n*eps;
+  float3 end=delta+p-begin;
+  float reach=length(end)-max(eps,z*.001);
+  if(reach<=eps)continue;
+  if(clear166(begin,eps,normalize(end),reach))
+    sum+=min(power,unpack165(surface16.Load(addr16(source)+16)))*lit166(m,p,n,l,V);
+ }
+ return sum;
+}
+float3 medium166(uint i,float3 p,float3 surface){
+ if(!surface16.Load(emitter166+4))return surface;
+ float farT=min(1800.,length(p)),nearT=6;
+ if(farT<=nearT)return surface;
+ float3 view=normalize(p);
+ float sigma=.00026;
+ uint header=header166;
+ uint tile=uint(tile166(p).y)*32+uint(tile166(p).x);
+ uint2 span=surface16.Load2(header+tile*8);
+ uint ids=header+576*8;
+ uint data=ids+4*(surface16.Load(header+575*8)+surface16.Load(header+575*8+4));
+ float3 scatter=0;
+ [loop] for(uint j=0;j<span.y;j++){
+  uint a=data+48*surface16.Load(ids+4*(span.x+j));
+  float4 src=asfloat(surface16.Load4(a));
+  float center=dot(src.xyz,view);
+  float3 off=src.xyz-center*view;
+  float sep2=dot(off,off);
+  if(sep2>=src.w*src.w)continue;
+  float extent=sqrt(src.w*src.w-sep2);
+  float lo=max(nearT,center-extent),hi=min(farT,center+extent);
+  if(hi<=lo)continue;
+  float4 cone=asfloat(surface16.Load4(a+32));
+
+  float4 power=asfloat(surface16.Load4(a+16));
+  float sep=sqrt(max(sep2,max(.04,power.w*power.w)));
+  float theta=atan((lo-center)/sep),width=atan((hi-center)/sep)-theta;
+  float u=frac(float(hash93(i^a)&65535)/65536.+padding*.618033989);
+  float t=clamp(center+sep*tan(theta+width*u),lo,hi);
+  float3 samplePos=view*t,delta=src.xyz-samplePos;
+  float q=dot(delta,delta);
+  if(q<.0004)continue;
+  float3 L=delta*rsqrt(q);
+  float r=q/(src.w*src.w),fall=1-r*r;
+  float angle=cone.w>0?smoothstep(cone.w,1,dot(-L,cone.xyz)):1;
+  if(angle<=0)continue;
+  float phase=.75/(4*3.14159265*pow(max(.25,1.25-dot(view,L)),1.5));
+  float jac=width*(sep*sep+(t-center)*(t-center))/sep;
+  float3 value=power.rgb*fall*fall*angle*jac*phase*sigma*exp(-sigma*(t-nearT+sqrt(q)))/max(q,max(.04,power.w*power.w));
+  if(max(value.x,max(value.y,value.z))<.000001)continue;
+  if(clear166(samplePos,.005,L,sqrt(q)-.005))scatter+=value;
+ }
+ return surface*exp(-sigma*(farT-nearT))+scatter;
+}
+
+float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps){
+ uint addr=emitter166+784;
+ uint count=min(16u,(uint)asfloat(surface16.Load(addr)));
+ float3 sum=0;
+ [loop] for(uint j=0;j<count;j++){
+  float4 src=asfloat(surface16.Load4(addr+16+j*32));
+  float3 delta=src.xyz-(p+n*eps);
+  float dist=length(delta);
+  if(dist<=2*eps)continue;
+  float3 l=delta/dist;
+  if(dot(l,n)<=0)continue;
+  if(clear166(p+n*eps,eps,l,dist-eps))
+   sum+=lit166(m,p,n,l,V)*asfloat(surface16.Load3(addr+32+j*32))/(3.14159265*(dist*dist+src.w));
+ }
+ return sum;
+}
+
+float3 station166(Mat mat,float3 pointLocal,float3 normalLocal,float3 V,bool primary){
+ float3 p=view166(pointLocal-eye166()),n=view166(normalLocal),v=view166(V);
+ float eps=mat.rid?.0002:max(.0001,p.z*.002);
+ float3 result=lamps166(mat,p,n,v,eps);
+ if(!mat.rid&&!primary)result+=ambient166(mat,p,n);
+ if(primary&&p.z<10)result+=instrument166(mat,p,n,v,eps);
+ if(primary)result+=emission166(mat,p,n,v,eps);
+ return result;
+}
+
+
+// V147 distance-weighted mesh accessibility on indirect illumination only.
+float access166(float3 p,float3 n,inout uint rng){
+ float z=view166(p-eye166()).z;
+ float eps=max(.00001,z*.002),radius=max(4*eps,min(6.,z*.24));
+ float3 t=normalize(cross(n,abs(n.z)<.95?float3(0,0,1):float3(1,0,0)));
+ float angle=6.283185307*rand93(rng),blocked=0;
+ [loop]for(uint j=0;j<12;j++){
+  float r=(j+rand93(rng))/12,phi=angle+j*2.39996323;
+  float3 d=n*sqrt(1-r)+sqrt(r)*(cos(phi)*t+sin(phi)*cross(n,t));
+  RayDesc ray={p+n*eps,eps,d,radius};
+  RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+  q.TraceRayInline(scene,0,255,ray);while(q.Proceed()){}
+  if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT)blocked+=1-q.CommittedRayT()/radius;
+ }
+ return saturate(1-.5*blocked/12);
+}
