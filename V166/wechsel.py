@@ -5,7 +5,8 @@ ROOT=Path(__file__).resolve().parent
 GAME=Path(r'D:\Games\Steam\steamapps\common\Elite Dangerous\Products\elite-dangerous-odyssey-64')
 BASE='9A24BBB7388FBA9C8EE224D2CB22FD80171BB8D8FE5474DC4485ED17D073C260'
 V166A='0EBB92F6F0BA6FFB087E073034450CD108C7D21FD6B1147B5001E282908C37B2'
-TEST='02B1CBFA14F16CA44FEF65F90E8A38E9E0CA42D423A16B74111AEDDC098E4FDA'
+TEST='FE0E88C94C60AAC88E5A109C4805E90833EC68586D48B9B88F4F857DDA968176'
+V168='02B1CBFA14F16CA44FEF65F90E8A38E9E0CA42D423A16B74111AEDDC098E4FDA'
 V166C='564D194CBCBA046898C3482E3E741B912A1B9E16E75FB6D710EE3769C54AA706'
 V166B='84D1BFFD88020BE9F6FB5637C679A6D4A31F2C221DBA0EE83D020EAD665878C3'
 V165='D1F692CD88A319110B512607EECCC9FEC671F655EF528EAAB15536E9059481D7'
@@ -26,7 +27,8 @@ def switch(game,mode):
     orig=game/'dxgi.dll.EDPT712.bak'
     current=digest(active)
     target,test={
-        'test':(TEST,ROOT/'EDPT167.testbin'),
+        'test':(TEST,ROOT/'EDPT169.testbin'),
+        'v168':(V168,ROOT.parent/'V168'/'EDPT167.testbin'),
         'v166c':(V166C,ROOT.parent/'V166C'/'EDPT166C.testbin'),
         'v166b':(V166B,ROOT.parent/'V166B'/'EDPT166.testbin'),
         'v166':(V166A,ROOT.parent/'V166'/'EDPT166.testbin'),
@@ -41,7 +43,7 @@ def switch(game,mode):
     }[mode]
     if current==target:
         print('Bereits aktiv',mode);return
-    require(current in ((BASE,V144,V147,V152,V160,V161,V162,V163,V164,V165,V166A,V166B,V166C) if mode=='test' else (TEST,)), 'Unerwartete aktive DLL. Kein Wechsel.')
+    require(current in ((BASE,V144,V147,V152,V160,V161,V162,V163,V164,V165,V166A,V166B,V166C,V168) if mode=='test' else (TEST,)), 'Unerwartete aktive DLL. Kein Wechsel.')
     require(digest(test)==target,'Zieldatei defekt')
     require(digest(orig)==BASE,'Sicherung fehlt oder falsche Version')
     expected=current
@@ -55,7 +57,7 @@ def switch(game,mode):
     finally:temp.unlink(missing_ok=True)
     print('Aktiv', mode,target)
 if __name__=='__main__':
-    require(sys.argv[1:] in (['test'],['restore'],['v166c'],['v166b'],['v166'],['v165'],['v164'],['v163'],['v162'],['v152'],['v147'],['v144']),'test / restore / v166c / v166b / v166 / v165 / v164 / v163 / v162 / v152 / v147 / v144')
+    require(sys.argv[1:] in (['test'],['restore'],['v168'],['v166c'],['v166b'],['v166'],['v165'],['v164'],['v163'],['v162'],['v152'],['v147'],['v144']),'test / restore / v168 / v166c / v166b / v166 / v165 / v164 / v163 / v162 / v152 / v147 / v144')
     rows=subprocess.check_output([str(Path(os.environ['SystemRoot'])/'System32/tasklist.exe'),'/fo','csv','/nh']).decode('mbcs',errors='replace')
     names=[r[0].lower() for r in csv.reader(rows.splitlines()) if r]
     require(len(names)>3 and 'elitedangerous64.exe' not in names,'Spiel zuerst beenden oder Prozessliste pruefen')

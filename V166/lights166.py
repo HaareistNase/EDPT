@@ -1,5 +1,7 @@
 """V147 light extraction, fitting and tile lists for a single live frame."""
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor,wait
+_pool169=ThreadPoolExecutor(2)
 import struct
 import ctypes
 import os
@@ -218,6 +220,16 @@ def prepare(mem,cam,fixture=None):
     data=decode(fixture if fixture is not None else mem[INPUT+4:INPUT+4+size])
     fov=np.degrees(2*np.arctan(np.linalg.norm(np.frombuffer(cam,'<f4')[4:7])))
     surface=np.frombuffer(mem,'<u4',2560*1440*6,SURFACE).reshape(1440,2560,6)
+    # Both jobs read the current shared frame. Join even on failure before release.
+    jobs=[]
+    try:
+        jobs.append(_pool169.submit(emitters,surface,fov))
+        jobs.append(_pool169.submit(spill,mem,surface,fov))
+        return _assemble(mem,surface,data,fov,jobs)
+    finally:
+        if jobs:wait(jobs)
+
+def _assemble(mem,surface,data,fov,jobs):
     a=surface[4::8,4::8].copy()
     d=a[:,:,0].view('f4')
     code=a[:,:,5]
@@ -238,12 +250,16 @@ def prepare(mem,cam,fixture=None):
     def fit(values):
         irradiance=np.minimum(values[valid]/np.maximum(.08,base[valid]),6)[order]
         starts=np.r_[0,np.bincount(ids,minlength=count).cumsum()]
-        for k in range(count):
+        keys=np.flatnonzero(np.diff(starts)>=8)
+        lhs=np.empty((len(keys),4,4))
+        rhs=np.empty((len(keys),4,3))
+        diag=np.diag([.01,.08,.08,.08])
+        for j,k in enumerate(keys):
             sl=slice(starts[k],starts[k+1])
             q=dirs[sl]
-            if len(q)<8:continue
-            reg=np.diag([.01,.08,.08,.08])*len(q)
-            table[k]=np.linalg.solve(q.T@q+reg,q.T@irradiance[sl]).T
+            lhs[j]=q.T@q+diag*len(q)
+            rhs[j]=q.T@irradiance[sl]
+        if len(keys):table[keys]=np.linalg.solve(lhs,rhs).transpose(0,2,1)
         # Scale only the linear irradiance, after fitting and lamp subtraction.
         return (table * 0.5).tobytes()
 
@@ -253,11 +269,12 @@ def prepare(mem,cam,fixture=None):
     cones=tiles(spots,fov,W/H)
     for lights,groups in [(points,lists),(spots,cones)]:
         if len(lights):e=estimate(lights,groups,fov,d,normals,e,base)
-    hud=spill(mem,surface,fov)
+    fitted=fit(e)
+    hud=jobs[1].result()
     groups=int(struct.unpack_from("<f",hud)[0])
-    sources=bytearray(emitters(surface,fov))
+    sources=bytearray(jobs[0].result())
     struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
-    packet=sources+hud+fit(e)+pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
+    packet=sources+hud+fitted+pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet

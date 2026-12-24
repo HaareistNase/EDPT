@@ -2,7 +2,15 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## Aktueller Stand V168
+## Aktueller Stand V169 - CPU und Lichtberechnung
+
+V169 braucht die neue EDPT169.testbin. Bei geschlossenem Spiel und beendetem Worker LiveAktivieren.cmd im Paket V169 ausfuehren, RayReconstruction.cmd starten und im Cockpit F10 und F11 verwenden. Zurueck mit ZurueckZuV168.cmd bei geschlossenem Spiel und danach dem Worker V168.
+
+Die Kamera liest Modelldaten und Vertexpuffer bei passender Ausrichtung mit SSE4.1-Streaming-Loads. Emitter und HUD-Licht laufen parallel zur Lichtanpassung. Alle Leser beenden ihre Arbeit vor Freigabe des Frames. Live169.log meldet den Weltmodus der jeweiligen Anfrage. Die vier Durchgaenge und die Shader bleiben erhalten.
+
+Hangar-Replay mit RR von 2560 x 1440 auf 3840 x 2160, 16 identische FrameSHA-Werte in Reihenfolge gegen V168. Median Licht 41,2 auf 23,5 ms, Worker 240,6 auf 235,4 ms. Die GPU-Zeit variierte von 197,3 auf 210,6 ms. Kein Live-Benchmark. F10 im Spiel anhand perf76 und hook78 separat nachmessen. Ziel 8 ms bleibt offen.
+
+## Archiv V168
 
 Der Quellordner V166 baut den Worker V168 für die V167-DLL. neural.exe und worker.py verwenden GPU2 für die zusätzlichen Zeitstempel. Live168.log führt die Zeiten für Gitter, DXR, NGX und Ausgabe getrennt auf. src/return167.h ersetzt das alte RGBA-Feld durch 64 Byte. D3D12 signalisiert ungerade Fence-Werte und D3D11 gerade. Nur der Testclient darf die 4K-Ausgabe zurücklesen. Beim Paketbau count167.bin, neural.bin, neural.exe, worker.py und EDPT167.testbin zusammen aktualisieren. Die geordnete FrameSHA-Liste der 16 Gitterbilder gegen V166C prüfen. DLL und Worker gemeinsam wechseln. Die HDR-Ebene beginnt bei Zeile 1440 im 15360 × 1680 großen Transportpuffer. Der Compositor schreibt alle Pixel. Den Test auf vollständige Ausgabe in verify/test.cpp erhalten.
 

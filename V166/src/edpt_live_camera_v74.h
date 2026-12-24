@@ -3,6 +3,7 @@
 #include "edpt_compositor_v74.h"
 #include <d3d11_1.h>
 #include <cmath>
+#include <smmintrin.h>
 #include <cstring>
 #include <cstddef>
 #include <cstdio>
@@ -558,13 +559,37 @@ inline void identity_finish(){if(identityFile&&identity_sample()){rigid_finish()
     std::fprintf(identityFile,"%llu,%llu,draw627,%u,%u,%u,%u,%u,%llu\n",(unsigned long long)startTick,(unsigned long long)frame,diag627Calls,diag627NoVS,diag627NoHash,diag627Target,diag627Other,(unsigned long long)edpt_geometry::target);
     if(frame%60==0)for(const auto& item:diag627Hashes)std::fprintf(identityFile,"%llu,%llu,hash627,%llu,%llu\n",(unsigned long long)startTick,(unsigned long long)frame,(unsigned long long)item.first,(unsigned long long)item.second);
     std::fprintf(identityFile,"%llu,%llu,summary,%u,%zu,%u,%u\n",(unsigned long long)startTick,(unsigned long long)frame,identityDraws,identityBytes,identityMiss,identityDropped);if(frame%120==0)material_stats();if(frame%12==0)std::fflush(identityFile);}identity_reset();}
+// V169: WRITE_DISCARD buffers may be write-combined. Read each aligned
+// block once through the streaming load buffer, then work in cached memory.
+inline bool streaming169(const void* ptr){
+    static const bool supported=IsProcessorFeaturePresent(PF_SSE4_1_INSTRUCTIONS_AVAILABLE)!=0;
+    return supported && !(reinterpret_cast<uintptr_t>(ptr)&15);
+}
+inline __m128i load169(const unsigned char* src){
+    return _mm_stream_load_si128(reinterpret_cast<__m128i*>(const_cast<unsigned char*>(src)));
+}
+inline void snapshot169(unsigned char* dst,const unsigned char* src,size_t size){
+    if(streaming169(src)){
+        _mm_mfence();
+        while(size>=64){
+            auto a=load169(src), b=load169(src+16), c=load169(src+32), d=load169(src+48);
+            _mm_storeu_si128((__m128i*)dst,a);
+            _mm_storeu_si128((__m128i*)(dst+16),b);
+            _mm_storeu_si128((__m128i*)(dst+32),c);
+            _mm_storeu_si128((__m128i*)(dst+48),d);
+            dst+=64;src+=64;size-=64;
+        }
+        _mm_mfence();
+    }
+    if(size)std::memcpy(dst,src,size);
+}
 inline void identity_store(ID3D11Resource* r,const void* data,UINT bytes){
     if(!identity_sample()||!identityFile)return;
     if(!vbFull79 && !vbKnown79.count(r)){++vbSkipped79;vbSkippedBytes79+=bytes;return;}
     Perf76 vbTiming78{vbUs78};vbBytes78+=bytes;
     auto it=identityVB.find(r);size_t old=it==identityVB.end()?0:it->second.bytes.size();
     if(identityBytes-old+bytes>16u*1024*1024){if(it!=identityVB.end()){identityBytes-=old;identityVB.erase(it);}++identityDropped;return;}
-    auto& v=identityVB[r];v.hold=r;v.bytes.assign(static_cast<const unsigned char*>(data),static_cast<const unsigned char*>(data)+bytes);identityBytes=identityBytes-old+bytes;
+    auto& v=identityVB[r];v.hold=r;v.bytes.resize(bytes);snapshot169(v.bytes.data(),static_cast<const unsigned char*>(data),bytes);identityBytes=identityBytes-old+bytes;
 }
 
 // V6 discovery: bounded CPU-upload snapshots and PS binding observations.
@@ -812,16 +837,25 @@ inline void ship_open(){
 inline void ship_scan(ID3D11Resource* res,const void* data,UINT bytes){
     Perf76 timing76{modelUs76};
     ++shipUploads;const auto order631=++uploadOrder631;const auto* raw=static_cast<const unsigned char*>(data);
+    const bool stream=streaming169(raw);if(stream)_mm_mfence();
     for(UINT i=0;i<bytes/336;++i){
         if(shipScanned>=65536){shipDropped+=bytes/336-i;break;}++shipScanned;
         ShipRecord r{};r.order631=order631;r.resource=reinterpret_cast<uintptr_t>(res);r.index=i;
-        auto* b=raw+size_t(i)*336;std::memcpy(&r.skin,b,4);std::memcpy(&r.scale,b+4,4);std::memcpy(r.q,b+8,8);std::memcpy(r.pos,b+16,12);
+        const auto* b=raw+size_t(i)*336;
+        alignas(16) unsigned char cached[32];
+        if(stream){
+            _mm_store_si128((__m128i*)cached,load169(b));
+            _mm_store_si128((__m128i*)(cached+16),load169(b+16));
+            b=cached;
+        }
+        std::memcpy(&r.skin,b,4);std::memcpy(&r.scale,b+4,4);std::memcpy(r.q,b+8,8);std::memcpy(r.pos,b+16,12);
         if(r.skin||!std::isfinite(r.scale)||r.scale<=0||r.scale>10000)continue;
         double norm=0;for(auto q:r.q){double x=double(q)*0.000030518509447574615-1.;norm+=x*x;}
         if(std::abs(norm-1)>0.01)continue;
         bool ok=true;for(float x:r.pos)if(!std::isfinite(x))ok=false;if(!ok)continue;
         ++shipValid;shipRecords.push_back(r);auto& slots=shipIndex76[r.resource];if(slots.size()<=r.index)slots.resize(size_t(r.index)+1,0);slots[r.index]=shipRecords.size();
     }
+    if(stream)_mm_mfence();
 }
 inline double ship_dist(const ShipRecord& r,const double* p){double d=0;for(int i=0;i<3;++i){double x=double(r.pos[i])-p[i];d+=x*x;}return std::sqrt(d);}
 inline void ship_finish(){
