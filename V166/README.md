@@ -1,4 +1,14 @@
-# EDPT V166C – Beleuchtung aus V147 im Live-Renderer
+# EDPT V167 – 4K-Ausgabe über die GPU
+
+## GPU-Transport und parallele Verarbeitung
+
+Die fertige 3840 × 2160 große RGBA8-Textur bleibt im Live-Betrieb auf der GPU. D3D12 kopiert sie in eine gemeinsam genutzte Textur. D3D11 wartet per Fence auf die passende Bildnummer, kopiert in die lokale Textur und bestätigt die Übernahme vor der nächsten Verwendung. Der IPC-Bereich für das Bild schrumpft von 33.177.600 auf 64 Byte Metadaten. Bei Fehlern gibt es keinen stillen 4K-Transport über die CPU.
+
+Während die GPU das Tiefengitter und die Beschleunigungsstrukturen erstellt, berechnet der Worker die Lichtdaten desselben Frames. Nach einem erfolgreich geprüften Bild kann die Spiel-CPU bereits weiterarbeiten, sobald Ausgabe und Fence in der GPU-Warteschlange stehen. Die Trefferprüfung läuft dann nach. Bei einer fehlgeschlagenen Prüfung kann ein bereits eingereihtes Bild sichtbar werden. Die nächste Übergabe wartet wieder auf die Prüfung.
+
+Die Zeit Freigabe in Live167.log misst die Wartezeit bis zur Freigabe der Spiel-CPU ab Ankunft der Anfrage im Worker. Sie sagt nichts über den Zeitpunkt der Bildanzeige aus. Die GPU liefert weiterhin Zähler und Zeitstempel. Das Eingangsgitter für die Lichtanpassung und zwei Stichprobenfelder mit 480 × 270 HUD-Werten werden zur CPU gelesen. Der bisherige doppelte 4K-Readback für die HUD-Messung entfällt.
+
+Die 16 Gitterbilder des lokalen 24-Posen-Replays stimmen nach der D3D11-Kopie bytegenau mit V166C überein. Nur der Prüfclient liest diese Bilder für den Vergleich zurück. Die 259.200 Werte des separaten HUD-Tests stimmen mit dem Testmuster überein. Ein FPS-Gewinn im Spiel ist noch offen.
 
 ## V166C – Hintergrund und dynamische Oberflächen
 
@@ -12,13 +22,13 @@ Freie Sichtstrahlen und sekundäre Strahlen nutzen den richtungsabhängigen HDR-
 
 Der Compositor schreibt alle Pixel vor dem nativen HUD. Trefferkennungen dienen der Diagnose. Die sechs Instrumenten-Draws liefern weiterhin Bilddaten. Eine zusätzliche RGB9E5-Ebene im 15360 × 1680 großen Transportpuffer enthält das HDR-Bild vor dem HUD. An Treffern der beiden Instrumentflächen wird dessen projizierte Strahldichte als Emission ausgewertet, auch bei Reflexionen. Die Quelle ist blickabhängig und kann Fremdlicht enthalten. Bei freien Primärstrahlen ohne gültige Tiefe dient sie als Umgebung. Das ist keine unabhängige Rekonstruktion des Himmels.
 
-DLL und Worker verwenden gemeinsam EDPT166B. ZurueckZuV166B.cmd wechselt bei beendetem Spiel auf die vorherige DLL. Dazu den alten Worker verwenden. Der D3D11-Test prüft die Farbübertragung synthetisch und die Ausgabe bei unterschiedlichen Trefferkennungen. Das Offline-Replay enthält keine animierten Anzeigen.
+DLL und Worker verwenden gemeinsam EDPT167. ZurueckZuV166C.cmd wechselt bei beendetem Spiel auf die vorherige DLL. Dazu den alten Worker verwenden. Der D3D11-Test prüft die Farbübertragung synthetisch und die Ausgabe bei unterschiedlichen Trefferkennungen. Das Offline-Replay enthält keine animierten Anzeigen.
 
 ## Test im Spiel
 
-1. Elite und den bisherigen Worker beenden. Im lokalen Paket V166C zuerst LiveAktivieren.cmd, danach RayReconstruction.cmd starten. Sobald der Bildkanal bereit ist, Elite starten.
+1. Elite und den bisherigen Worker beenden. Im lokalen Paket V167 zuerst LiveAktivieren.cmd, danach RayReconstruction.cmd starten. Sobald der Bildkanal bereit ist, Elite starten.
 2. Im Cockpit F10 und anschließend F11 drücken. Zum Vergleich mit F11 umschalten. An der Hangarrückwand die Lichtkegel, am Cockpitrahmen schwarze Flecken und an den Konsolen die Reflexionen prüfen. Nach unten und zur Seite schauen, um Pilot, Anzeigen und HUD zu kontrollieren.
-3. Für den Rückwechsel Spiel und Worker beenden, ZurueckZuV165.cmd starten und den Worker aus V165 verwenden. Original.cmd stellt die geprüfte Sicherung wieder her.
+3. Für den Rückwechsel Spiel und Worker beenden, ZurueckZuV166C.cmd starten und den Worker aus V166C verwenden. Original.cmd stellt die geprüfte Sicherung wieder her.
 
 ## Licht und Bildaufbau
 
@@ -32,16 +42,16 @@ Elite zeichnet weiterhin das HUD und die Seiteninstrumente. Bis zu 16 Gruppen au
 
 V166 überträgt die Beleuchtungsverfahren auf den Live-Pfad. Er unterscheidet sich von V147 durch das 2560 × 1440 große Szenengitter, vier versetzte DXR-Durchläufe, DLSS Quality mit Ray Reconstruction auf 4K, die kalibrierten Cockpit-Materialien und die Live-Sonne. Für die Lichtanpassung werden 320 × 180 Messpunkte verwendet. Das HUD wird mit 480 × 270 Messpunkten erfasst. Verdeckte oder außerhalb des Sichtfelds liegende dynamische Geometrie fehlt. Bei fehlender Geometrie kann der Hintergrund schwarz bleiben.
 
-Live166.log enthält Punkte, Spots, HUD-Lichter und Proben. Die Zahlen hängen vom Ort ab. Welt 356 bezeichnet die GPU-Übergabe des Gitters, 352 den CPU-Rückfall und 0 einen Frame ohne Gitter. Für die Lichtberechnung wird zusätzlich eine CPU-Kopie gelesen. Der 4K-Rückweg läuft weiterhin über den Hauptspeicher. Die GPU-Zeit umfasst nur einen Teil der Gesamtdauer. Im Spielprotokoll edpt_compositor_v75.log auf V166 light=1 und panelDraws=6 achten.
+Live167.log enthält Punkte, Spots, HUD-Lichter und Proben. Die Zahlen hängen vom Ort ab. Welt 356 bezeichnet die GPU-Übergabe des Gitters, 352 den CPU-Rückfall und 0 einen Frame ohne Gitter. Für die Lichtberechnung wird zusätzlich eine CPU-Kopie gelesen. Der 4K-Rückweg bleibt auf der GPU. Die GPU-Zeit umfasst nur einen Teil der Gesamtdauer. Im Spielprotokoll edpt_compositor_v75.log auf V166 light=1 und panelDraws=6 achten.
 
 ## V166C – schnellerer Worker
 
 predict166.cmd erzeugt predict166.dll für den Worker. Die DLL berechnet die erwarteten Lichtbeiträge und findet leuchtende Oberflächen. Auflösung, Lichtlisten, Jitter, Schattenstrahlen, vier Durchgänge und Ray Reconstruction bleiben unverändert. Ohne DLL oder mit EDPT_REFERENCE_LIGHTS=1 wird der Python-Pfad verwendet. Für einen direkten Vergleich nach check.cmd den Befehl python -B compare166.py ausführen. Beim Replay werden die 4K-Ausgaben mit Gitter vor dem nativen HUD als FrameSHA protokolliert.
 
-Live166.log enthält Mittelwerte pro Berichtsintervall. Licht ist die CPU-Aufbereitung. Renderaufruf enthält die GPU-Zeit und die Rückgabe des Bildes. Worker umfasst beides sowie die Vorbereitung der Kamera. Der Zeitbedarf des Spiels vor der Anfrage und nach der Antwort kommt hinzu.
+Live167.log enthält Mittelwerte pro Berichtsintervall. Licht ist die CPU-Aufbereitung. Renderaufruf enthält die GPU-Zeit und die Rückgabe des Bildes. Worker umfasst beides sowie die Vorbereitung der Kamera. Der Zeitbedarf des Spiels vor der Anfrage und nach der Antwort kommt hinzu.
 
 ## Lokale Tests
 
-Die Quellversion benötigt dieselben lokalen Abhängigkeiten wie V165 und für den Decodervergleich V147. Zuerst python fixture166.py, dann neural.cmd, incremental.cmd und check.cmd ausführen. Die Fixture nutzt die lokale V140-Aufnahme 16544_37366_4556296. Danach python -B sync.py --test --scene hangar und python -B rollbacktest.py starten. Nach eigenem DLL-Bau den Hash in wechsel.py prüfen. Die lokale Vorschau zeigt das Replay vor dem nativen HUD und der finalen Farbwiedergabe. Die Git-Version enthält keine Aufnahmen, Spielressourcen oder kompilierten Dateien.
+Die Quellversion benötigt dieselben lokalen Abhängigkeiten wie V165 und für den Decodervergleich V147. Zuerst python fixture166.py, dann predict166.cmd, neural.cmd, incremental.cmd und check.cmd ausführen. Die Fixture nutzt die lokale V140-Aufnahme 16544_37366_4556296. Danach python -B sync.py --test --scene hangar und python -B rollbacktest.py starten. neural.cmd baut zusätzlich count167.bin für die GPU-Zähler. Nach eigenem DLL-Bau den Hash in wechsel.py prüfen. Die lokale Vorschau zeigt das Replay vor dem nativen HUD und der finalen Farbwiedergabe. Die Git-Version enthält keine Aufnahmen, Spielressourcen oder kompilierten Dateien.
 
 Der Worker bindet dxgi.lib direkt aus dem Windows SDK ein. Die Proxy-Importbibliothek heißt edpt_proxy166c.lib. Vor der Auslieferung im Paketordner python -B sync.py --check --scene hangar ausführen. Der Worker muss ohne EDPT166.testbin starten.

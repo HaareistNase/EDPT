@@ -109,16 +109,10 @@ int main(){
  assert(latch.deferredProof==4000);
  latch.identified=false;assert(!latch.begin102(false,8253));
  puts("Deferred camera PASS");
- auto& pipe=sync100::channel;
- pipe.data=(sync100::Exchange*)VirtualAlloc(nullptr,sizeof(sync100::Exchange),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
- assert(pipe.data);
- for(unsigned i=0;i<sync100::imageBytes;i+=4){
-  pipe.data->rgba[i]=64;pipe.data->rgba[i+1]=64;pipe.data->rgba[i+2]=64;pipe.data->rgba[i+3]=5;
- }
  s.rw=768;s.rh=432;s.good=s.armed=true;
  s.beforeHud(c.Get(),1,1);
  assert(s.calibrated&&!s.applied&&s.seen);
- VirtualFree(pipe.data,0,MEM_RELEASE);pipe.data=nullptr;
+
  s.armed=true;s.skipped=33;s.panelDraws=6;
  c->VSSetShader(s.vs.Get(),nullptr,0);c->PSSetShader(s.ps.Get(),nullptr,0);
  composeBeforeShipHud97(c.Get());assert(!s.applied);

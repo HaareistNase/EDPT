@@ -1,15 +1,16 @@
-  UINT transport=mapped103?*(UINT*)(mapped103+792+O*4):0;
+  UINT transport=mapped103?*(UINT*)(mapped103+792+64):0;
   bool direct=transport==0x164 && link164;
   bool active16=(direct||transport==0x160) && assets.size()==33;
   if(active16){
-   auto packet166=mapped103+796+O*4+bytes16+8+2097152;
-   UINT size166;memcpy(&size166,packet166,4);if(size166<61216||size166>8388608)return 7;
-   void* ptr;{OK(surfaceUpload->Map(0,nullptr,&ptr));
-   memcpy((BYTE*)ptr+bytes16,packet166+4,size166);if(!direct)memcpy(ptr,mapped103+796+O*4,bytes16);surfaceUpload->Unmap(0,nullptr);}
+   void* ptr;
+   if(!direct){
+    OK(surfaceUpload->Map(0,nullptr,&ptr));
+    memcpy(ptr,mapped103+796+64,bytes16);surfaceUpload->Unmap(0,nullptr);
+   }
    D3D12_RESOURCE_BARRIER cp{};cp.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
    cp.Transition={surfaceGPU,0,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST};
    l->ResourceBarrier(1,&cp);
-   l->CopyBufferRegion(surfaceGPU,bytes16,surfaceUpload,bytes16,size166);
+
    if(direct){
     D3D12_TEXTURE_COPY_LOCATION src{},dst{};
     src.pResource=link164;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;

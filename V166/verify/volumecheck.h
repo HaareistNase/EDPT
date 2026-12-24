@@ -37,5 +37,16 @@
   float glow[]={.8f,.2f,0,1};c->ClearRenderTargetView(hud.Get(),glow);
   s.surface.endHud166(c.Get());std::vector<UINT> sample(259201);
   s.surface.publishHud166(c.Get(),sample.data());assert(sample[0]&&sample[1]==0&&sample.back()!=0);
-  puts("D3D11 HUD energy PASS");
+  std::vector<UINT> pattern(3840*2160);
+  for(unsigned j=0;j<pattern.size();++j)
+   pattern[j]=(j%1984)|(((j/17)%1984)<<11)|(((j/31)%992)<<22);
+  c->UpdateSubresource(scene.Get(),0,nullptr,pattern.data(),3840*4,0);
+  s.surface.startHud166(c.Get(),scene.Get(),t);
+  c->ClearRenderTargetView(hud.Get(),black);s.surface.endHud166(c.Get());
+  s.surface.publishHud166(c.Get(),sample.data());assert(sample[0]);
+  for(unsigned y=0;y<270;y++)for(unsigned x=0;x<480;x++){
+   assert(sample[1+y*480+x]==pattern[(8*y+4)*3840+8*x+4]);
+   assert(sample[1+129600+y*480+x]==0);
+  }
+  puts("D3D11 HUD 259200 exact samples PASS");
  }

@@ -61,6 +61,11 @@ int main(int argc,char**argv){
  ifstream sh(EDPT_SHADER,ios::binary);vector<char> code((istreambuf_iterator<char>(sh)),{});
  D3D12_COMPUTE_PIPELINE_STATE_DESC pd={root,{code.data(),code.size()}};
  ID3D12PipelineState*pso;OK(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pso)));
+ ifstream counter("count167.bin",ios::binary);
+ vector<char> countCode((istreambuf_iterator<char>(counter)),{});
+ pd.CS={countCode.data(),countCode.size()};
+ ID3D12PipelineState*countPSO;OK(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&countPSO)));
+ constexpr UINT groups167=(3840*2160+31*256-1)/(31*256);
  U totals[4]={};
  auto buffer=[&](const char*name,U size,D3D12_HEAP_TYPE type,D3D12_RESOURCE_STATES state,void*data=nullptr){
   D3D12_HEAP_PROPERTIES hp={type};
@@ -107,9 +112,19 @@ int main(int argc,char**argv){
  auto event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  if(!event)return 2;
  U serial=0;
- auto submit=[&]()->int{
+ auto submit=[&](Bridge73* pub=nullptr,Return167* metadata=nullptr,UINT64 token=0)->int{
    OK(l->Close()); ID3D12CommandList* lists[]={l};
    q->ExecuteCommandLists(1,lists);
+   if(pub){
+    auto prior=pub->published();
+    pub->publish(q);
+    if(pub->published()!=prior+1)return 7;
+    metadata->ready=2*prior+1;
+    metadata->token=token;
+    // The D3D11 queue can now wait for this specific texture on the GPU.
+    // Keep CPU-side allocator reuse fenced below, independent of the consumer.
+    if(fwrite("GPU1",1,4,stdout)!=4||fflush(stdout))return 3;
+   }
    OK(q->Signal(fence,++serial));OK(fence->SetEventOnCompletion(serial,event));
    if(WaitForSingleObject(event,5000)!=WAIT_OBJECT_0)return 2;
    OK(d->GetDeviceRemovedReason());return 0;
@@ -121,14 +136,16 @@ int main(int argc,char**argv){
  Bridge73 bridge; UINT outputMode=0;
  ID3D12Resource* link164=nullptr;HANDLE share164=nullptr;
  unsigned char* mapped103=nullptr;
+ Return167* frame167=nullptr;
+ bool prepared167=false,reset167=false;
  UINT count;
  while(fread(&count,4,1,stdin)==1){
   // Previous dispatch/build has completed its fence before any upload.
   if(count==0xfffffffcu){
    UINT test;if(fread(&test,4,1,stdin)!=1||mapped103||outputMode)return 4;
-   auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test166B.Buffer)":LR"(Local\EDPT166B.Buffer)");
+   auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test167.Buffer)":LR"(Local\EDPT167.Buffer)");
    if(!handle)return 4;
-   mapped103=(unsigned char*)MapViewOfFile(handle,FILE_MAP_WRITE,0,0,796+O*4+bytes16+8+2097152+4+8388608);
+   mapped103=(unsigned char*)MapViewOfFile(handle,FILE_MAP_WRITE,0,0,796+64+bytes16+8+2097152+4+8388608);
    CloseHandle(handle);
    if(!mapped103)return 4;
    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
@@ -140,8 +157,10 @@ int main(int argc,char**argv){
      link164->Release();link164=nullptr;
     }
    }
+   frame167=reinterpret_cast<Return167*>(mapped103+792);
+   if(!bridge.init(d,desc.AdapterLuid,3840,2160,test!=0,frame167))return 4;
    DWORD info164[]={GetCurrentProcessId(),HandleToULong(share164)};
-   memcpy(mapped103+796+O*4+bytes16,info164,8);
+   memcpy(mapped103+796+64+bytes16,info164,8);
    fwrite("MAP1",1,4,stdout);fflush(stdout);continue;
   }
   if(count==0xfffffffdu){
@@ -156,6 +175,17 @@ int main(int argc,char**argv){
    void* ptr;OK(read->Map(0,nullptr,&ptr));
    auto written=fwrite(ptr,4,N,stdout);read->Unmap(0,nullptr);
    if(written!=N||fflush(stdout))return 3;
+   continue;
+  }
+  if(count==0xfffffffbu){
+   if(!mapped103||!builds||fread(camera.endpoints,1,64,stdin)!=64)return 4;
+   OK(alloc->Reset());OK(l->Reset(alloc,nullptr));
+   barrier={};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+   camera.m=0;
+   reset167=tl.Inputs.NumDescs!=34;
+#include "buildgrid.h"
+   prepared167=active16;
+   if(submit())return 2;
    continue;
   }
   if(count) samples=sequence=0;
@@ -239,7 +269,24 @@ int main(int argc,char**argv){
   camera.pad=sequence; if(sequence<16777215u)++sequence;
   if(samples<16777215u) ++samples;
   frames++;
-#include "buildgrid.h"
+  bool active16=prepared167;
+  prepared167=false;
+  if(active16){
+   if(reset167)camera.pad=0;
+   // Geometry submission overlaps Python light fitting. Only upload the
+   // finished light packet here, using the same frame and camera.
+   auto packet=mapped103+796+64+bytes16+8+2097152;
+   UINT size;memcpy(&size,packet,4);if(size<61216||size>8388608)return 7;
+   void* ptr;OK(surfaceUpload->Map(0,nullptr,&ptr));
+   memcpy((BYTE*)ptr+bytes16,packet+4,size);surfaceUpload->Unmap(0,nullptr);
+   D3D12_RESOURCE_BARRIER cp{};cp.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+   cp.Transition={surfaceGPU,0,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST};
+   l->ResourceBarrier(1,&cp);l->CopyBufferRegion(surfaceGPU,bytes16,surfaceUpload,bytes16,size);
+   swap(cp.Transition.StateBefore,cp.Transition.StateAfter);l->ResourceBarrier(1,&cp);
+  }else if(tl.Inputs.NumDescs==34){
+   camera.pad=0;tl.Inputs.NumDescs=33;
+   l->BuildRaytracingAccelerationStructure(&tl,0,nullptr);l->ResourceBarrier(1,&barrier);
+  }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
   UINT passes165=active16?4:1;
@@ -268,15 +315,24 @@ int main(int argc,char**argv){
   l->SetComputeRootUnorderedAccessView(3,out->GetGPUVirtualAddress());
   l->SetComputeRoot32BitConstants(4,52,&camera,0);
   l->Dispatch(480,270,1);
+  if(mapped103){
+   l->ResourceBarrier(1,&barrier);
+   l->SetPipelineState(countPSO);l->Dispatch(groups167,1,1);
+  }
   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,1);
   l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0,2,read,N*4);l->ResourceBarrier(1,&barrier);
   barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;barrier.Transition={out,0,ua,D3D12_RESOURCE_STATE_COPY_SOURCE};
-  l->ResourceBarrier(1,&barrier);if(outputMode==0||outputMode==2)l->CopyBufferRegion(read,0,out,bridgeOffset,O*4);
+  l->ResourceBarrier(1,&barrier);if(mapped103){
+   l->CopyBufferRegion(read,0,out,O*4,groups167*4);
+   if(!bridge.available(*frame167,event))return 7;
+   bridge.record(l,out,bridgeOffset,true);
+  }else if(outputMode==0||outputMode==2)l->CopyBufferRegion(read,0,out,bridgeOffset,O*4);
   if(inspect165&&frames==4)l->CopyBufferRegion(inspect165,0,out,16*2560*1440,raw165);
   if(outputMode)bridge.record(l,out,bridgeOffset);
   swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);l->ResourceBarrier(1,&barrier);
 
-  if(submit())return 2;
+  UINT64 token=0;if(mapped103)memcpy(&token,mapped103,8);
+  if(submit(mapped103?&bridge:nullptr,frame167,token))return 2;
   if(inspect165&&frames==4){
    void* ptr;OK(inspect165->Map(0,nullptr,&ptr));
    auto f=fopen("beforeRR.raw","wb");if(f){fwrite(ptr,1,raw165,f);fclose(f);}
@@ -285,11 +341,10 @@ int main(int argc,char**argv){
   if(outputMode)bridge.publish(q);
   void*m; OK(read->Map(0,nullptr,&m));
   if(mapped103){
-   memcpy(mapped103+792,m,O*4);
    UINT hit=0,worldCount=0;
-   for(UINT i=0;i<O;i+=31){
-    auto label=mapped103[792+4*i+3];
-    if(label==69)++worldCount;else hit|=label&1;
+   for(UINT i=0;i<groups167;++i){
+    UINT v=static_cast<UINT*>(m)[i];
+    worldCount+=v>>16;hit|=(v&65535)!=0;
    }
    hit|=min(UINT(O),worldCount*31u)<<1;
    fwrite(&hit,4,1,stdout);
@@ -306,7 +361,7 @@ int main(int argc,char**argv){
  }
  fprintf(stderr,"V16 world frames=%u\n",worldFrames);
  fprintf(stderr,"closed frames=%u BLAS=%zu TLAS=%u\n",frames,assets.size(),builds);
- ai.close(d);ticks->Release();CloseHandle(event);
+ countPSO->Release();ai.close(d);ticks->Release();CloseHandle(event);
  l->Release();alloc->Release();fence->Release();q->Release();
  for(auto b:owned)b->Release();
  pso->Release();root->Release();blob->Release();ad->Release();a->Release();f->Release();d->Release();if(dbg)dbg->Release();

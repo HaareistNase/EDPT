@@ -12,7 +12,7 @@ wait=bind('WaitForSingleObject',wt.DWORD,wt.HANDLE,wt.DWORD)
 signal=bind('SetEvent',wt.BOOL,wt.HANDLE)
 close=bind('CloseHandle',wt.BOOL,wt.HANDLE)
 mutex=bind('CreateMutexW',wt.HANDLE,ct.c_void_p,wt.BOOL,wt.LPCWSTR)
-N=3840*2160*4
+N=64
 class Current:
  note='live'
  def update(self,cam):return self.value
@@ -32,7 +32,7 @@ def main():
   if a.dlss=='sr':os.environ['EDPT_SR']='1'
   else:os.environ.pop('EDPT_SR',None)
  print('Modus',{'rr':'DLSS Ray Reconstruction','sr':'DLSS Super Resolution','off':'Nativ'}[a.dlss])
- prefix='Local'+chr(92)+('Test166B.' if a.test else 'EDPT166B.')
+ prefix='Local'+chr(92)+('Test167.' if a.test else 'EDPT167.')
  lock=mutex(None,True,prefix+'Owner')
  if not lock or ct.get_last_error()==183:raise RuntimeError('Ein EDPT-Sender laeuft bereits')
  r=run.Renderer();light=Lighting(a.scene,a.sign);light.sun=Current()
@@ -62,9 +62,21 @@ def main():
    if g.p.stdout.read(4)!=b'MAP1':raise RuntimeError('Bildkanal')
    g.mapped103=True
    r.draw(run.camera94(),depth=a.depth,history=False)
-   print('Bildkanal aktiv | V16.6 bereit. Im Cockpit F10, dann F11.',flush=True)
+   print('Bildkanal aktiv | V16.7 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
    print("Lichtberechnung", "C++" if lights166._predict else "Python", flush=True)
    timings=[]
+   # Validate the first frame synchronously. Then allow the game to submit HUD
+   # work as soon as the texture copy and its fence are queued on D3D12.
+   def queued():
+    nonlocal released
+    if not valid or token!=mem[:8]:return
+    struct.pack_into('<I',mem,24,a.scale)
+    mem[8:16]=token
+    released=time.perf_counter()
+    signal(done)
+   valid=False
+   released=None
+   g.queued167=queued
    replay=[]
    last=0;count=0;requests=0;err='';prev=struct.unpack_from('<Q',mem,16)[0];prior=None
    if a.test:
@@ -75,7 +87,7 @@ def main():
     if a.test:
      if client.poll() is not None:
       if client.returncode:raise RuntimeError('Testclient '+str(client.returncode))
-      if replay:print('Replay median ms (lights, render, worker, GPU)',np.median(replay,axis=0)*1000)
+      if replay:print('Replay median ms (lights, render, worker, GPU, queue)',np.median(replay,axis=0)*1000)
       print('IPC replay passed',flush=True)
       return
      if time.monotonic()>deadline:
@@ -83,6 +95,7 @@ def main():
     state=wait(go,100)
     if state==0:
      received=time.perf_counter()
+     released=None
      requests+=1
      token=mem[:8]
      try:
@@ -96,25 +109,30 @@ def main():
       profile,illum=light.sample(None)
       if profile!=r.name:
        prior=None; r.switch(profile)
+      # Build the current geometry on the GPU while CPU light fitting runs.
+      if struct.unpack_from('<I',mem,792+N)[0] in (352,356):
+       g.p.stdin.write(struct.pack('<I',0xfffffffb)+cam[:64])
+       g.p.stdin.flush()
       t0=time.perf_counter()
       info166=lights166.prepare(mem,cam,fixture166)
       t1=time.perf_counter()
       r.draw(cam,depth=a.depth,history=prior==(key,f-1),illum=illum)
       prior=(key,f)
-      if token!=mem[:8]:continue
-      if not g.hit&1:
+      valid=bool(g.hit&1)
+      if not valid:
        raise ValueError('Keine Geometrie im Bild')
-      struct.pack_into('<I',mem,24,a.scale);count+=1;err=''
+      if released is None and token==mem[:8]:struct.pack_into('<I',mem,24,a.scale)
+      count+=1;err=''
       t2=time.perf_counter()
-      row=(t1-t0,t2-t1,t2-received,g.ms/1000)
+      row=(t1-t0,t2-t1,t2-received,g.ms/1000,(released or t2)-received)
       timings.append(row)
       if a.test and g.hit>>1:
-       import hashlib
        replay.append(row)
-       print('FrameSHA',hashlib.sha256(memoryview(mem)[792:792+N]).hexdigest())
      except (ValueError,ArithmeticError,struct.error) as exc:
-      struct.pack_into('<I',mem,24,0);err=str(exc)
-     if token==mem[:8]:
+      valid=False
+      if released is None and token==mem[:8]:struct.pack_into('<I',mem,24,0)
+      err=str(exc)
+     if released is None and token==mem[:8]:
       mem[8:16]=token;signal(done)
     elif state!=258:raise ct.WinError(ct.get_last_error())
     now=time.monotonic()
@@ -124,20 +142,14 @@ def main():
      if not count and not a.test:
       snapshot=rx.snapshot(rx.NAME)
       msg+=' | '+('Scene.V1 fehlt - F10 pruefen' if isinstance(snapshot,str) else 'Kamera vorhanden - F11 / HUD / Meshes pruefen')
-     stats='keine Stichprobe'
-     if count and g.hit>>1:
-      sample=np.frombuffer(mem,'u1',N,792).reshape(-1,4)[::503].copy()
-      exterior=sample[sample[:,3]==69,:3]
-      if len(exterior):
-       peak=exterior.max(axis=1)
-       stats=f'Schwarz {np.mean(peak==0):.1%} Dunkel {np.mean(peak<=8):.1%} Median {np.median(peak):.0f} n={len(peak)}'
+     stats='GPU-Textur 4K' if count else 'keine Ausgabe'
      line=f'{time.ctime()} {msg} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | {info166} | Welt {int.from_bytes(mem[792+N:796+N],"little")} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} {err}'
      if timings:
-      prep,draw,total,gpu=np.mean(timings,axis=0)*1000
-      line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms'
+      prep,draw,total,gpu,ready=np.mean(timings,axis=0)*1000
+      line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms'
       timings.clear()
      print(line,flush=True)
-     with open('Test166.log' if a.test else 'Live166.log','a') as log:print(line,file=log)
+     with open('Test167.log' if a.test else 'Live167.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
  finally:r.close();close(lock)
 if __name__=='__main__':

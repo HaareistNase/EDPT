@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include "sync100.h"
+#include "receiver167.h"
 namespace edpt_compositor74 {
 using Microsoft::WRL::ComPtr;
 struct Info { DWORD pid; LUID luid; uint64_t texture,fence; UINT width,height; };
@@ -42,7 +43,9 @@ struct State {
   identified=true;
   // Current 33-mesh match and a recent successful HUD frame let the
   // camera arrive after the first draw. Resolve the new pose at preHUD.
-  bool recent=continuity.locked && now-continuity.fresh<=100;
+  // A queued GPU frame can take longer than the old CPU-side 100 ms window.
+  // Only extend the age for the immediately preceding successful submission.
+  bool recent=continuity.locked && now-continuity.fresh<=(previousGPU167?1000:100);
   bool resident=recent && srv.Get() && continuity.gap<=2;
   replace=calibrated && prior && recent && (validated || resident);
   if(replace&&!validated)++deferredProof;
@@ -51,7 +54,7 @@ struct State {
 
  Continuity101 continuity;
  unsigned held=0,failures=0,partial=0,noPose=0,original=0,interval=0;
- bool cached=false,emitted=false,freshFrame=false,showStatus=true,statusKey=false;
+ bool previousGPU167=false,cached=false,emitted=false,freshFrame=false,showStatus=true,statusKey=false;
  void decide101(bool ok){
   if(!ok)++failures;
   good=continuity.decide(ok,GetTickCount64());
@@ -65,7 +68,7 @@ struct State {
   if(!emitted)++original;
   if(skipped&&skipped+panelDraws!=198)++partial;
   if(++interval%120==0 || (GetAsyncKeyState(VK_F11)&0x8000)){
-   char msg[384];sprintf_s(msg,"V166 frames=%u applied=%u native=%u held=%u failed=%u noRequest=%u non198=%u noHUD=%u late=%u prev=%u tracked=%u absent=%u deferred=%u ipcFail=%u poseFail=%u",
+   char msg[384];sprintf_s(msg,"V167 frames=%u applied=%u native=%u held=%u failed=%u noRequest=%u non198=%u noHUD=%u late=%u prev=%u tracked=%u absent=%u deferred=%u ipcFail=%u poseFail=%u",
     interval,applied,original,held,failures,noPose,partial,misses,latePose,priorPose,tracked,untracked,deferredProof,ipcFailed,poseFailed);log(msg);
   }
   emitted=false;
@@ -78,63 +81,20 @@ struct State {
  UINT sw=0,sh=0;
  bool seen=false,prior=false,requested=false;
  UINT skipped=0,panelDraws=0;
- inline static float unpack100(UINT v,unsigned bits){
-  UINT exponent=v>>bits;
-  if(exponent==31)return 0;
-  float fraction=float(v&((1u<<bits)-1))/(1u<<bits);
-  return exponent?std::ldexp(1.f+fraction,int(exponent)-15):std::ldexp(fraction,-14);
- }
+ Receiver167 receiver;
  ComPtr<ID3D11Buffer> palette;
  bool calibrated=false;
- void calibrate(ID3D11Texture2D* image,D3D11_TEXTURE2D_DESC t){
-  if(!sync100::channel.data||!palette)return;
-  t.Usage=D3D11_USAGE_STAGING;t.BindFlags=t.MiscFlags=0;t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-  ComPtr<ID3D11Texture2D> copy;
-  if(FAILED(dev->CreateTexture2D(&t,nullptr,&copy)))return;
-  ctx->CopyResource(copy.Get(),image);
-  D3D11_MAPPED_SUBRESOURCE read{};
-  if(FAILED(ctx->Map(copy.Get(),0,D3D11_MAP_READ,0,&read)))return;
-  double sum[34][3]{};UINT counts[34]{};
-  const auto* raw=sync100::channel.data->rgba;
-  for(UINT y=3;y<t.Height;y+=6)for(UINT x=3;x<t.Width;x+=6){
-   auto p=raw+4*((y*rh/t.Height)*rw+x*rw/t.Width);
-   UINT idx=p[3]>>1;if(!(p[3]&1)||idx==0||idx>33)continue;
-   UINT v=((const UINT*)((const BYTE*)read.pData+read.RowPitch*y))[x];
-   float ref[]={unpack100(v&2047,6),unpack100((v>>11)&2047,6),unpack100(v>>22,5)};
-   float lum=.2126f*ref[0]+.7152f*ref[1]+.0722f*ref[2];
-   if(lum<.0001f||lum>1.5f||p[1]<5||p[1]>235)continue;
-   for(int j=0;j<3;j++){
-    float q=float(p[j])/255;q*=q;
-    float ratio=(ref[j]+.0001f)/(q/(1.0001f-q)+.0001f);
-    sum[idx][j]+=std::log((std::clamp)(ratio,.018f,8.f));
-   }
-   counts[idx]++;
-  }
-  ctx->Unmap(copy.Get(),0);
-  float gain[34][4]{};UINT valid=0;
-  for(int i=0;i<34;i++){
-   if(counts[i]>=12)++valid;
-   for(int j=0;j<3;j++)gain[i][j]=counts[i]>=12?float(std::exp(sum[i][j]/counts[i])):1.f;
-  }
-  ctx->UpdateSubresource(palette.Get(),0,nullptr,gain,0,0);
-  calibrated=true;
-  char msg[100];sprintf_s(msg,"V166 calibrated %u of 33 materials",valid);log(msg);
- }
  bool submit(const void* packet,const double* d,const double* rgb){
   if(!armed||!prior||requested||!ctx||!local)return false;
   requested=true;
   surface.finish(ctx.Get(),deferred.Get());
   surface.publish(ctx.Get());
   if(!sync100::channel.submit(packet,d,rgb)){surface.link164.Reset();++ipcFailed;decide101(false);return good;}
-  auto scale=sync100::channel.data->status;
-  if(scale!=2&&scale!=4&&scale!=5){decide101(false);return false;}
-  if(rw!=768*scale){
-   D3D11_TEXTURE2D_DESC t{};local->GetDesc(&t);t.Width=768*scale;t.Height=432*scale;
-   ComPtr<ID3D11Texture2D> temp;ComPtr<ID3D11ShaderResourceView> view;
-   if(FAILED(dev->CreateTexture2D(&t,nullptr,&temp))||FAILED(dev->CreateShaderResourceView(temp.Get(),nullptr,&view))){decide101(false);return false;}
-   local=temp;srv=view;rw=t.Width;rh=t.Height;
+  auto msg=sync100::channel.data;
+  if(msg->status!=5||!receiver.copy(dev.Get(),c4.Get(),local.Get(),msg->frame,msg->request)){
+   if(++ipcFailed%60==1)log("V167 GPU return failed");
+   receiver={};decide101(false);return false;
   }
-  ctx->UpdateSubresource(local.Get(),0,nullptr,sync100::channel.data->rgba,rw*4,0);
   freshFrame=true;decide101(true);return good;
  }
  void beforeHud(ID3D11DeviceContext* dc,UINT64 vsHash,UINT64 psHash){
@@ -183,7 +143,7 @@ struct State {
   emitted=true;
   if(auto* msg=sync100::channel.data){msg->applied++;msg->skipped=skipped;}
   if(++applied==1||applied%300==0){
-   char msg[180];sprintf_s(msg,"V166 preHUD %ux%u DXR=%ux%u VS=%016llX PS=%016llX applied=%u suppressed=%u panelDraws=%u",sw,sh,rw,rh,vsHash,psHash,applied,skipped,panelDraws);log(msg);
+   char msg[180];sprintf_s(msg,"V167 preHUD %ux%u DXR=%ux%u VS=%016llX PS=%016llX applied=%u suppressed=%u panelDraws=%u",sw,sh,rw,rh,vsHash,psHash,applied,skipped,panelDraws);log(msg);
   }
  }
 
@@ -219,13 +179,13 @@ Texture2D<float3> scene97:register(t1); Texture2D tex:register(t0); SamplerState
  void tick(IDXGISwapChain* chain){
   bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)!=0 && (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
   if(active && statusDown && !statusKey)showStatus=!showStatus;
-  statusKey=statusDown;freshFrame=false;
+  previousGPU167=freshFrame&&seen;statusKey=statusDown;freshFrame=false;
   summary101();if(!seen)continuity={};cached=false;
   identified=replace=earlyCamera=false;
   surface.reset();prior=seen;seen=false;requested=false;skipped=0;panelDraws=0;good=false;
   bool down=(GetAsyncKeyState(VK_F11)&0x8000)!=0;
-  if(down&&!key){active=!active;calibrated=false;prior=false;continuity={};log(active?"V166 ON":"V166 OFF");}
-  key=down;if(!active){surface.hudReady166=false;surface.link164.Reset();sync100::channel.close();return;}
+  if(down&&!key){active=!active;calibrated=false;prior=false;continuity={};log(active?"V167 ON":"V167 OFF");}
+  key=down;if(!active){receiver={};surface.hudReady166=false;surface.link164.Reset();sync100::channel.close();return;}
   ComPtr<ID3D11Device> d;if(FAILED(chain->GetDevice(IID_PPV_ARGS(&d))))return;
   if(dev.Get()!=d.Get()){auto selected=mode;disconnect();*this=State{};mode=selected;active=true;key=down;if(!init(d.Get())){log("device init failed");active=false;dev.Reset();return;}}
   if(!srv){
@@ -240,7 +200,7 @@ Texture2D<float3> scene97:register(t1); Texture2D tex:register(t0); SamplerState
 inline State state;
 inline void present(IDXGISwapChain* chain,UINT flags) noexcept {try{
  if(flags&DXGI_PRESENT_TEST)return;
- if(state.armed&&++state.misses%180==1)log("V166 no matching ship HUD target - native frame");
+ if(state.armed&&++state.misses%180==1)log("V167 no matching ship HUD target - native frame");
  state.armed=false;
  if(!chain||(flags&DXGI_PRESENT_TEST))return;DXGI_SWAP_CHAIN_DESC d{};if(FAILED(chain->GetDesc(&d))||d.OutputWindow!=GetForegroundWindow()){state.continuity={};state.seen=false;return;}state.tick(chain);}catch(...){log("exception");}}
 }

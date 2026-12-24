@@ -5,9 +5,23 @@
 #include <cstdio>
 #include <cstddef>
 #include "channel.h"
+#include "../src/receiver167.h"
+#include <vector>
+#include <bcrypt.h>
+#pragma comment(lib,"bcrypt.lib")
 int main(){
  ID3D11Device* dev=nullptr;ID3D11DeviceContext* dc=nullptr;ID3D11Device1* d1=nullptr;ID3D11Texture2D* tex=nullptr;
  if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&dc))||FAILED(dev->QueryInterface(IID_PPV_ARGS(&d1))))return 11;
+ Receiver167 receiver;
+ Microsoft::WRL::ComPtr<ID3D11DeviceContext4> dc4;
+ if(FAILED(dc->QueryInterface(IID_PPV_ARGS(&dc4))))return 23;
+ D3D11_TEXTURE2D_DESC ret{};ret.Width=3840;ret.Height=2160;ret.MipLevels=ret.ArraySize=ret.SampleDesc.Count=1;
+ ret.Format=DXGI_FORMAT_R8G8B8A8_UNORM;ret.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+ Microsoft::WRL::ComPtr<ID3D11Texture2D> dst,stage;
+ if(FAILED(dev->CreateTexture2D(&ret,nullptr,&dst)))return 24;
+ ret.Usage=D3D11_USAGE_STAGING;ret.BindFlags=0;ret.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+ if(FAILED(dev->CreateTexture2D(&ret,nullptr,&stage)))return 25;
+ std::vector<unsigned char> check(sync100::imageBytes);
  unsigned char raw[712];
  FILE* file=fopen("poses.bin","rb");if(!file)return 1;
  double d[]={0,1,0},rgb[]={1200,1100,900};
@@ -55,21 +69,33 @@ int main(){
    }
   }
   auto before=exterior;if(c.submit(raw,d,rgb)){
+   if(!receiver.copy(dev,dc4.Get(),dst.Get(),c.data->frame,c.data->request))return 26;
+   // Verification only. Read the actual destination after the D3D11 GPU copy.
+   dc->CopyResource(stage.Get(),dst.Get());
+   D3D11_MAPPED_SUBRESOURCE view{};
+   if(FAILED(dc->Map(stage.Get(),0,D3D11_MAP_READ,0,&view)))return 27;
+   for(int y=0;y<2160;++y)memcpy(check.data()+y*15360,(BYTE*)view.pData+y*view.RowPitch,15360);
+   dc->Unmap(stage.Get(),0);
+   if(n%3){
+    BYTE hash[32];
+    if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,check.data(),sync100::imageBytes,hash,32))return 28;
+    printf("FrameSHA ");for(BYTE b:hash)printf("%02x",b);puts("");
+   }
    if(c.data->status!=5)return 5;unsigned hits=0;
-   for(unsigned j=3;j<sync100::imageBytes;j+=4)hits+=c.data->rgba[j]&1;
+   for(unsigned j=3;j<sync100::imageBytes;j+=4)hits+=check.data()[j]&1;
    for(unsigned j=3;j<sync100::imageBytes;j+=4){
-    unsigned v=c.data->rgba[j];if(v==69){if(!(n%3))return 8;exterior++;continue;}if(v&&(!(v&1)||v<3||v>67))return 3;
+    unsigned v=check.data()[j];if(v==69){if(!(n%3))return 8;exterior++;continue;}if(v&&(!(v&1)||v<3||v>67))return 3;
    }
    if(n%3&&before==exterior)return 17;
    if(moving){
     for(int x:{1100,1460}){
-     auto p=c.data->rgba+4*(720*3840+x*3/2);
+     auto p=check.data()+4*(720*3840+x*3/2);
      bool object=x==(n==19?1100:1460);
      printf("motion %d x=%d RGB=%u/%u/%u id=%u\n",n,x,p[0],p[1],p[2],p[3]);
      if(object ? (p[3]!=69 || p[1]<=p[2]) : (p[3]!=0 || p[2]<=p[1]))return 21;
     }
    }
-   if(n==2){auto out=fopen("example.raw","wb");if(out){fwrite(c.data->rgba,1,sync100::imageBytes,out);fclose(out);}}
+   if(n==2){auto out=fopen("example.raw","wb");if(out){fwrite(check.data(),1,sync100::imageBytes,out);fclose(out);}}
    if(hits>0){ok++;c.data->applied++;}
   }
   n++;

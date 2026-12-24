@@ -15,7 +15,7 @@ if _native_path.exists() and not os.getenv("EDPT_REFERENCE_LIGHTS"):
     _predict.argtypes=[ctypes.c_void_p]*6
     _predict.restype=None
 
-SURFACE=796+3840*2160*4
+SURFACE=796+64
 INPUT=SURFACE+2560*1440*28+8
 OUTPUT=INPUT+2097152
 HUD=OUTPUT+8388608+4
