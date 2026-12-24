@@ -131,6 +131,7 @@ int main(){
  D3D11_RECT hud{100,400,130,420};float orange[]={1,.4f,.02f,1};c1->ClearView(restored.Get(),orange,&hud,1);
  c->CopyResource(read.Get(),scene.Get());D3D11_MAPPED_SUBRESOURCE m{};
  assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+ assert(((UINT*)((char*)m.pData+16*m.RowPitch))[16]!=((UINT*)((char*)m.pData+16*m.RowPitch))[70]);
  auto row=(UINT*)((char*)m.pData+410*m.RowPitch);
  printf("sky=%x cockpit=%x HUD=%x\n",row[0],row[20],row[101]);
  assert(row[7]==row[8]&&row[8]==row[20]&&row[0]==0);puts("Opaque frame PASS");

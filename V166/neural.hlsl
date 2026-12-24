@@ -152,6 +152,21 @@ float3 instrument166(float3 p){
  if(depth>0 && depth+.035<z)return 0;
  return unpack165(surface16.Load(2560*1440*24+i*4));
 }
+float3 radianceAt(float3 d,float roughness);
+// Directional background from the current HDR capture. Never project a
+// foreground surface as sky. Use the environment probe outside the frustum.
+float3 sky166C(float3 d,float rough){
+ float z=dot(d,farH.xyz);
+ if((mode&256) && z>.00001){
+  float2 uv=.5+float2(.5,-.5)*float2(dot(d,ax.xyz)/dot(ax.xyz,ax.xyz),dot(d,ay.xyz)/dot(ay.xyz,ay.xyz))/z;
+  if(all(uv>=0)&&all(uv<1)){
+   uint2 px=uint2(uv*float2(2560,1440));
+   uint i=px.y*2560+px.x;
+   if(depth16(i)==0)return unpack165(surface16.Load(2560*1440*24+i*4));
+  }
+ }
+ return radianceAt(d,rough);
+}
 bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n,out uint id,out float3 face,out Mat m,out float3 glow,bool shading,out float trans){
  m=(Mat)0;glow=0;trans=1;p=n=face=0;id=0;
  [loop] for(uint depth=0;depth<8 && startT<endT;depth++){
@@ -343,7 +358,7 @@ float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint
    bool hit=segment(p+face*bias166,d,bias166*.5,span*6,x,y,id,f,b,e,true,tr);
    if(!hit){
      sum+=weight*e;
-     if(opts()&1048576)sum+=weight*tr*radianceAt(d,glossyLobe?m.r*.45:1.);
+     if(opts()&1048576)sum+=weight*tr*sky166C(d,glossyLobe?m.r*.45:1.);
      break;
    }
    if(j==0&&glossyLobe)specDistance=length(x-p);
@@ -512,8 +527,15 @@ void main(uint3 k:SV_DispatchThreadID){
   }
  }
  c=hit?glow+tr*c:0;
- if(!hit && (mode&256) && depth16(index)==0)
-  c=unpack165(surface16.Load(2560*1440*24+index*4));
+ if(!hit && (mode&256)){
+  c=glow+tr*sky166C(d,0);
+  // Infinite distance has rotation but no translational parallax.
+  float oz=dot(d,oldFar.xyz);
+  if(padding>0 && oldNear.w>0 && oz>.001){
+   float2 clip=float2(dot(oldX.xyz,d)/dot(oldX.xyz,oldX.xyz),dot(oldY.xyz,d)/dot(oldY.xyz,oldY.xyz))/oz;
+   motion=(clip*float2(.5,-.5)+.5)*float2(2560,1440)-(float2(k.xy)+.5+jitter);
+  }
+ }
  if(!all(isfinite(c)))c=0;
  half4store(16*A+8*index,float4(max(c,0),1));
  pixels.Store(24*A+4*index,asuint(hit?saturate(1/(nearH.w*max(.0001,z))):0.));

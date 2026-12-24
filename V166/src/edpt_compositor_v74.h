@@ -51,7 +51,7 @@ struct State {
 
  Continuity101 continuity;
  unsigned held=0,failures=0,partial=0,noPose=0,original=0,interval=0;
- bool cached=false,emitted=false;
+ bool cached=false,emitted=false,freshFrame=false,showStatus=true,statusKey=false;
  void decide101(bool ok){
   if(!ok)++failures;
   good=continuity.decide(ok,GetTickCount64());
@@ -135,7 +135,7 @@ struct State {
    local=temp;srv=view;rw=t.Width;rh=t.Height;
   }
   ctx->UpdateSubresource(local.Get(),0,nullptr,sync100::channel.data->rgba,rw*4,0);
-  decide101(true);return good;
+  freshFrame=true;decide101(true);return good;
  }
  void beforeHud(ID3D11DeviceContext* dc,UINT64 vsHash,UINT64 psHash){
   if(!armed||dc!=ctx.Get())return;
@@ -170,6 +170,15 @@ struct State {
   ComPtr<ID3D11CommandList> list;
   if(FAILED(c->FinishCommandList(FALSE,&list)))return;
   dc->ExecuteCommandList(list.Get(),TRUE);
+  if(showStatus){
+   ComPtr<ID3D11DeviceContext1> ctx1;
+   if(SUCCEEDED(dc->QueryInterface(IID_PPV_ARGS(&ctx1)))){
+    D3D11_RECT rect{12,12,44,20};
+    const float live[4]={.01f,1.f,.04f,1},heldColor[4]={1.f,.35f,.01f,1},partialColor[4]={.4f,.02f,1.f,1};
+    const bool gridReady=sync100::channel.data && sync100::channel.data->world!=0;
+    ctx1->ClearView(r,!freshFrame?heldColor:(gridReady?live:partialColor),&rect,1);
+   }
+  }
   surface.startHud166(dc,tex.Get(),t);
   emitted=true;
   if(auto* msg=sync100::channel.data){msg->applied++;msg->skipped=skipped;}
@@ -208,6 +217,9 @@ Texture2D<float3> scene97:register(t1); Texture2D tex:register(t0); SamplerState
   return SUCCEEDED(dev->CreateSamplerState(&sd,&sampler))&&SUCCEEDED(dev->CreateRasterizerState(&rd,&raster))&&SUCCEEDED(dev->CreateDepthStencilState(&dd,&depth))&&SUCCEEDED(dev->CreateBlendState(&bd,&blend));
  }
  void tick(IDXGISwapChain* chain){
+  bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)!=0 && (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
+  if(active && statusDown && !statusKey)showStatus=!showStatus;
+  statusKey=statusDown;freshFrame=false;
   summary101();if(!seen)continuity={};cached=false;
   identified=replace=earlyCamera=false;
   surface.reset();prior=seen;seen=false;requested=false;skipped=0;panelDraws=0;good=false;

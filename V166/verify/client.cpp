@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include <d3d11_4.h>
 #pragma comment(lib,"d3d11.lib")
 #include <windows.h>
@@ -35,6 +36,24 @@ int main(){
    dc->End(done);dc->Flush();while(dc->GetData(done,nullptr,0,0)==S_FALSE)Sleep(1);
   }
   c.data->world=n%3==2?0x164:n%3?0x160:0;
+  // Two CPU-transport frames. A green emissive patch crosses a blue sky.
+  // Leave the shared GPU fixture unchanged for the interleaved frames.
+  const bool moving=(n==19||n==22);
+  if(moving){
+   unsigned* grid=reinterpret_cast<unsigned*>(c.data->surface);
+   for(int y=380;y<580;y++)for(int x=980;x<1580;x++){
+    int i=y*2560+x;
+    unsigned *v=grid+i*6;
+    memset(v,0,24);
+    grid[2560*1440*6+i]=(16u<<27)|(256u<<18);
+    if(abs(x-(n==19?1100:1460))<60 && abs(y-480)<60){
+     float depth=.025f/2;
+     memcpy(v,&depth,4);
+     v[1]=512|(512<<10)|(512u<<20);
+     v[4]=(18u<<27)|(256u<<9);
+    }
+   }
+  }
   auto before=exterior;if(c.submit(raw,d,rgb)){
    if(c.data->status!=5)return 5;unsigned hits=0;
    for(unsigned j=3;j<sync100::imageBytes;j+=4)hits+=c.data->rgba[j]&1;
@@ -42,11 +61,19 @@ int main(){
     unsigned v=c.data->rgba[j];if(v==69){if(!(n%3))return 8;exterior++;continue;}if(v&&(!(v&1)||v<3||v>67))return 3;
    }
    if(n%3&&before==exterior)return 17;
+   if(moving){
+    for(int x:{1100,1460}){
+     auto p=c.data->rgba+4*(720*3840+x*3/2);
+     bool object=x==(n==19?1100:1460);
+     printf("motion %d x=%d RGB=%u/%u/%u id=%u\n",n,x,p[0],p[1],p[2],p[3]);
+     if(object ? (p[3]!=69 || p[1]<=p[2]) : (p[3]!=0 || p[2]<=p[1]))return 21;
+    }
+   }
    if(n==2){auto out=fopen("example.raw","wb");if(out){fwrite(c.data->rgba,1,sync100::imageBytes,out);fclose(out);}}
    if(hits>0){ok++;c.data->applied++;}
   }
   n++;
  }
  printf("accepted %d of %d\n",ok,n);
- printf("DXR exterior pixels %llu\n",exterior);return ok<15||!exterior;
+ printf("DXR exterior pixels %llu\n",exterior);return ok!=24||!exterior;
 }

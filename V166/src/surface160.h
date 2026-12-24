@@ -97,13 +97,14 @@ void main(uint3 id:SV_DispatchThreadID){
  float z=depth.Load(px);
  float4 n=normal.Load(px);
  float2 loc=uv-.5,f=frac(loc);
- float sum=0,zsum=0;float3 al=0,sp=0,em=0,energy=0,nr=0;
+ float3 skySum=0;float sum=0,zsum=0;float3 al=0,sp=0,em=0,energy=0,nr=0;
  [unroll]for(int k=0;k<4;k++){
   int2 off=int2(k&1,k>>1);
   int3 q=int3(clamp(int2(floor(loc))+off,0,int2(w-1,h-1)),0);
   float4 nq=normal.Load(q);
   if(abs(depth.Load(q)-z)>z*.004||length(nq.yz-n.yz)>.12)continue;
   float wt=(off.x?f.x:1-f.x)*(off.y?f.y:1-f.y);
+  skySum+=wt*radiance.Load(q);
   sum+=wt;zsum+=wt*depth.Load(q);al+=wt*base.Load(q).rgb;sp+=wt*spec.Load(q).rgb;
   nr+=wt*nq.rgb;em+=wt*emit.Load(q).rgb;
   energy+=wt*max(0,afterLight.Load(q).rgb-beforeLight.Load(q).rgb);
@@ -112,7 +113,7 @@ void main(uint3 id:SV_DispatchThreadID){
  uint2 pos=uint2(id.x*6,id.y);
  // Separate RGB9E5 environment/instrument plane, never part of the depth grid.
  uint ri=id.y*2560+id.x;
- store164(uint2(ri%15360,1440+ri/15360),hdr165(radiance.Load(px)));
+ store164(uint2(ri%15360,1440+ri/15360),hdr165(z>0?radiance.Load(px):skySum/sum));
  store164(pos,asuint(zsum/sum));
  store164(pos+uint2(1,0),pack3(nr/sum,10));
  store164(pos+uint2(2,0),pack3(al/sum,8));

@@ -1,14 +1,14 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V166 – Stationslicht aus V147 im Live-Renderer
+## V166C – Stationslicht aus V147 im Live-Renderer
 
 EDPT erweitert [EDPE](https://github.com/filispeen/EDPE) und baut auf Vorarbeiten von [ED-UP](https://github.com/characterecho-sean/ed-unofficial-patch) auf. Siehe [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md).
 
-**V166B ist der aktuelle Live-Test.** Der Renderer liest die Punkt- und Spotlichter des Spiels, berechnet ihre Abschattung mit DXR und passt die indirekte Beleuchtung an die verbleibende gemessene Lichtenergie an. Die Lichtmessung ersetzt die pauschale Aufhellung aus V165. Für nahe Flächen wird der Lichtbeitrag des zuletzt gezeichneten HUD berücksichtigt.
+**V166C ist der aktuelle Live-Test.** Der Renderer liest die Punkt- und Spotlichter des Spiels, berechnet ihre Abschattung mit DXR und passt die indirekte Beleuchtung an die verbleibende gemessene Lichtenergie an. Die Lichtmessung ersetzt die pauschale Aufhellung aus V165. Für nahe Flächen wird der Lichtbeitrag des zuletzt gezeichneten HUD berücksichtigt.
 
 Die Verfahren aus V147 laufen mit dem dynamischen Tiefengitter, vier versetzten DXR-Durchläufen und DLSS Ray Reconstruction von 2560 × 1440 auf 3840 × 2160. Für die Lichtanpassung und die 4K-Ausgabe wird Hauptspeicher genutzt. Bildqualität hat hier Vorrang vor Bildrate.
 
-33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. V166B schreibt das gesamte Bild vor dem nativen HUD. Die Instrumente nutzen projizierte HDR-Emission und freie Strahlen ohne Tiefe den Hintergrund aus dem Spiel. Die Animation ist im Spiel zu prüfen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
+33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. V166C schreibt das gesamte Bild vor dem nativen HUD. Die Instrumente nutzen projizierte HDR-Emission und freie Strahlen ohne Tiefe den Hintergrund aus dem Spiel. Die Animation ist im Spiel zu prüfen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
 
 [Bedienung und Rückwechsel](V166/README.md) · [Datenfluss und Tests](agentens.md)
 

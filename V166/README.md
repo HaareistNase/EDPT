@@ -1,14 +1,22 @@
-# EDPT V166B – Beleuchtung aus V147 im Live-Renderer
+# EDPT V166C – Beleuchtung aus V147 im Live-Renderer
 
-## Vollbildausgabe V166B
+## V166C – Hintergrund und dynamische Oberflächen
+
+Oben links zeigt ein Balken den Bildstatus. Grün bedeutet frische Ausgabe mit übermitteltem Szenengitter, Violett frische Ausgabe ohne Gitter und Orange ein gehaltenes Bild. Ohne Balken ist bei eingeschalteter Anzeige das Spielbild aktiv. Strg+F9 schaltet den Balken bei aktivem Renderer um.
+
+Jede gültige Tiefenprobe mit Material erhält zwei DXR-Dreiecke. Nachbarflächen teilen sich Eckpositionen bei ähnlicher Tiefe. An Konturen bleiben die Flächen getrennt. Damit können Pilot und Schiffe im sichtbaren Ausschnitt Schatten werfen und in Reflexionen erscheinen. Verdeckte Rückseiten, transparente Effekte und Objekte ohne geeignete Pufferdaten sind nicht vollständig rekonstruierbar. Bewegungsvektoren berücksichtigen die Kamera, aber keine unabhängige Objektbewegung.
+
+Freie Sichtstrahlen und sekundäre Strahlen nutzen den richtungsabhängigen HDR-Hintergrund. Außerhalb des Blickfelds greift die Umgebungsprobe. Die Himmelshistorie verwendet Kamerarotation ohne Parallaxe. Im Replay werden zusätzlich eine grüne Fläche und ein blauer Hintergrund an zwei Positionen geprüft. Diese synthetische Probe ersetzt keinen Live-Test.
+
+## Vollbildausgabe
 
 Der Compositor schreibt alle Pixel vor dem nativen HUD. Trefferkennungen dienen der Diagnose. Die sechs Instrumenten-Draws liefern weiterhin Bilddaten. Eine zusätzliche RGB9E5-Ebene im 15360 × 1680 großen Transportpuffer enthält das HDR-Bild vor dem HUD. An Treffern der beiden Instrumentflächen wird dessen projizierte Strahldichte als Emission ausgewertet, auch bei Reflexionen. Die Quelle ist blickabhängig und kann Fremdlicht enthalten. Bei freien Primärstrahlen ohne gültige Tiefe dient sie als Umgebung. Das ist keine unabhängige Rekonstruktion des Himmels.
 
-DLL und Worker verwenden gemeinsam EDPT166B. ZurueckZuV166.cmd wechselt bei beendetem Spiel auf die vorherige DLL. Dazu den alten Worker verwenden. Der D3D11-Test prüft die Farbübertragung synthetisch und die Ausgabe bei unterschiedlichen Trefferkennungen. Das Offline-Replay enthält keine animierten Anzeigen.
+DLL und Worker verwenden gemeinsam EDPT166B. ZurueckZuV166B.cmd wechselt bei beendetem Spiel auf die vorherige DLL. Dazu den alten Worker verwenden. Der D3D11-Test prüft die Farbübertragung synthetisch und die Ausgabe bei unterschiedlichen Trefferkennungen. Das Offline-Replay enthält keine animierten Anzeigen.
 
 ## Test im Spiel
 
-1. Elite und den bisherigen Worker beenden. Im lokalen Paket V166B zuerst LiveAktivieren.cmd, danach RayReconstruction.cmd starten. Sobald der Bildkanal bereit ist, Elite starten.
+1. Elite und den bisherigen Worker beenden. Im lokalen Paket V166C zuerst LiveAktivieren.cmd, danach RayReconstruction.cmd starten. Sobald der Bildkanal bereit ist, Elite starten.
 2. Im Cockpit F10 und anschließend F11 drücken. Zum Vergleich mit F11 umschalten. An der Hangarrückwand die Lichtkegel, am Cockpitrahmen schwarze Flecken und an den Konsolen die Reflexionen prüfen. Nach unten und zur Seite schauen, um Pilot, Anzeigen und HUD zu kontrollieren.
 3. Für den Rückwechsel Spiel und Worker beenden, ZurueckZuV165.cmd starten und den Worker aus V165 verwenden. Original.cmd stellt die geprüfte Sicherung wieder her.
 
