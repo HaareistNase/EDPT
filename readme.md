@@ -1,10 +1,18 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-EDPT untersucht, wie sich das Cockpit in Elite Dangerous mit DirectX Raytracing (DXR) beleuchten und vor dem nativen HUD ausgeben lässt. **V150 ist ein experimenteller Live-Teststand. Der erste Test dieser Version im laufenden Spiel steht noch aus.**
+## V164 – Live-DXR mit dynamischer Szene
 
-Dieses private Repository archiviert Quellcode und Testanleitungen. Für den Betrieb sind eine vorbereitete Windows-Umgebung, die eigene Spielinstallation und lokal erfasste Daten erforderlich. Ein frischer Klon enthält kein startfertiges Mod-Paket.
+EDPT erweitert [EDPE](https://github.com/filispeen/EDPE) und baut auf Vorarbeiten von [ED-UP](https://github.com/characterecho-sean/ed-unofficial-patch) auf. Siehe [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md).
 
-## Zwei Renderer, zwei Aufgaben
+V163 zeigte im Spiel erstmals den Piloten zusammen mit beiden animierten Seitenanzeigen. **V164 ist der nächste Live-Test.** Die neue Version erhöht das dynamische Raster von 1920 × 1080 auf 2560 × 1440, nutzt die Umgebungsbeleuchtung auch für Metalle und überträgt die Eingabe nach Möglichkeit direkt zwischen D3D11 und D3D12. DLSS Ray Reconstruction rekonstruiert das Bild auf 3840 × 2160.
+
+33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. An Fehlstellen und beim fernen Himmel bleibt die Spielausgabe sichtbar. Elite zeichnet das HUD und die Seitenanzeigen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
+
+[Bedienung und Rückwechsel](V164/README.md) · [Datenfluss und Tests](agentens.md)
+
+Dieses Repository archiviert Quellcode und Testanleitungen. Für den Betrieb sind eine vorbereitete Windows-Umgebung, die eigene Spielinstallation und lokal erfasste Daten erforderlich. Ein frischer Klon enthält kein startfertiges Mod-Paket.
+
+## Frühere Versionen V150 und V147
 
 | | V150 – Live-Cockpit | V147 – Szenenaufnahme |
 | --- | --- | --- |

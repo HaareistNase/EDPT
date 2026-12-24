@@ -4,19 +4,14 @@
 
 ## Aktueller Stand
 
-V150 ist der nächste Live-Test. Der letzte bestätigte aktive Stand beim Erstellen des Archivs war das V147-Himmelstestmodul. Das Paket V150 wurde separat unter `E:\KI\EDPT\DOT\V150` abgelegt. Vor dem ersten Test den tatsächlichen DLL-Hash prüfen. Die Live-Aktivierung und die Rückkehr zu V147 wurden bislang nur an Dateikopien getestet.
+V164 ist gebaut und auf einer RTX 5090 im isolierten Replay geprüft. 24 von 24 Kameraposen wurden akzeptiert. Je acht verwenden die gemeinsame GPU-Textur, den CPU-Rückfall oder nur die Cockpitgeometrie. Der Test verwendet lokale Stationsdaten aus V121 ohne Objekte unter zehn Metern. Pilot und Seitenanzeigen wurden zuletzt in V163 im Spiel bestätigt.
 
-- V110 als früheren Cockpit-Renderer und V144/V146 als funktionierende Standbild-Kombination erhalten. V145 war instabil. Diese älteren Pakete bleiben lokal.
-- Der Nutzer möchte echte DXR-Treffer, Originalmaterialien und natives HUD. Keine Überblendung des fertigen Spielbilds oder erfundene Details.
-- V147 ist die Referenz für Material-, Sonnen- und Himmelsdaten. V150 nutzt einen eigenen Live-Pfad. Keine gleichzeitige Aktivierung beider Module.
-- Der erste In-Game-Test steht aus. Die Messwerte aus dem Replay gelten für den isolierten Test. Keine Aussage über die Bildrate des Spiels daraus ableiten.
+## Datenfluss und nächste Prüfung
 
-## Nächster Test
-
-1. Vor dem Wechsel Elite beenden. Im vorbereiteten V150-Laufzeitpaket `LiveAktivieren.cmd` und dann `RayReconstruction.cmd` starten. Bei abweichenden Hashwerten Ursache klären. Die Sicherung `dxgi.dll.EDPT712.bak` gehört zu V7.12.
-2. Im angedockten Testschiff F10 und F11 verwenden. `Live150.log` auf beantwortete Anfragen, angewendete Bilder und unterdrückte Draws prüfen. Bei vollständigem Satz sind 198 Aufrufe für die 33 bekannten Meshes zu erwarten.
-3. Mittlere Konsole, dunkle Bereiche darunter, Gitter, Bodenmarkierungen, seitliche Displays und HUD prüfen. Kopfbewegungen bis 55 Grad, Wechsel von Station zu Weltraum und Richtung zum Stern vergleichen. Insbesondere auf Doppelkonturen, alte Flächen und Geisterbilder achten.
-4. Bei Problemen F11 ausschalten. Log, Module, Kamera und Szene dokumentieren. Elite beenden und mit `ZurueckZuV147.cmd` zurückwechseln. Keine Prüfsummenprüfung umgehen.
+1. src/surface160.h erfasst vier Materialziele und die Tiefe. Der Compute-Shader schreibt sechs 32-Bit-Wörter pro Punkt. Die gemeinsame Textur misst 15360 × 1440. Ein Texel synchronisiert D3D11 vor dem Signal. Der D3D12-Worker bestätigt den Frame nach dem Fence.
+2. buildgrid.h und world.hlsli erzeugen die dynamische Geometrie. Die Nahgrenze aus verify/surfacecheck.h gehört ausschließlich zum Test. Die sechs Display-Draws mit je 408 Indizes beibehalten. neural.hlsl nutzt die Umgebungsprobe auch für spiegelnde Gitterflächen.
+3. In V164 mit neural.cmd und incremental.cmd bauen. check.cmd erzeugt die Testoberfläche. Danach `python -B sync.py --test --scene hangar` und `python -B rollbacktest.py` ausführen. Buildpfade und Hashwerte sind lokal.
+4. Im Spiel mit F10 und F11 die rechte Wand, Handschuhe, Instrumente und die Station vergleichen. Live164.log auf Welt 356 und angewendete Frames prüfen. Bei Welt 352 läuft der CPU-Rückfall. Der 4K-Rückweg nutzt weiterhin Hauptspeicher. Die GPU-Messung umfasst nur einen Teil des Bildaufbaus.
 
 ## V150 – Datenfluss und Tests
 

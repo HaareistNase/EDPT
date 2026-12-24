@@ -1,0 +1,123 @@
+import os,argparse,ctypes as ct,ctypes.wintypes as wt,mmap,struct,time,math,sys
+from pathlib import Path
+import numpy as np
+import run,receiver as rx
+from sunshine import Lighting,local
+K=ct.WinDLL('kernel32',use_last_error=True)
+def bind(name,out,*args):
+ f=getattr(K,name);f.restype=out;f.argtypes=args;return f
+event=bind('CreateEventW',wt.HANDLE,ct.c_void_p,wt.BOOL,wt.BOOL,wt.LPCWSTR)
+wait=bind('WaitForSingleObject',wt.DWORD,wt.HANDLE,wt.DWORD)
+signal=bind('SetEvent',wt.BOOL,wt.HANDLE)
+close=bind('CloseHandle',wt.BOOL,wt.HANDLE)
+mutex=bind('CreateMutexW',wt.HANDLE,ct.c_void_p,wt.BOOL,wt.LPCWSTR)
+N=3840*2160*4
+class Current:
+ note='live'
+ def update(self,cam):return self.value
+def main():
+ ap=argparse.ArgumentParser()
+ ap.add_argument('--scale',type=int,choices=(5,),default=5)
+ ap.add_argument('--depth',type=int,choices=range(1,9),default=4)
+ ap.add_argument('--scene',choices=['auto','station','space','hangar'],default='auto')
+ ap.add_argument('--sign',type=int,choices=(-1,1),default=-1)
+ ap.add_argument('--check',action='store_true')
+ ap.add_argument('--test',action='store_true')
+ ap.add_argument('--dlss',choices=('rr','sr'),default='rr')
+ a=ap.parse_args()
+ if a.dlss!='off':
+  if a.scale!=5:ap.error('DLSS requires 4K output')
+  run.Native103.binary='neural.exe'
+  if a.dlss=='sr':os.environ['EDPT_SR']='1'
+  else:os.environ.pop('EDPT_SR',None)
+ print('Modus',{'rr':'DLSS Ray Reconstruction','sr':'DLSS Super Resolution','off':'Nativ'}[a.dlss])
+ prefix='Local'+chr(92)+('Test164.' if a.test else 'EDPT164.')
+ lock=mutex(None,True,prefix+'Owner')
+ if not lock or ct.get_last_error()==183:raise RuntimeError('Ein EDPT-Sender laeuft bereits')
+ r=run.Renderer();light=Lighting(a.scene,a.sign);light.sun=Current()
+ try:
+  initial='hangar' if light.context.update()=='hangar' else 'station'
+  r.open(a.scale,initial)
+  r.gpu.raw_only=True
+  print('DXR',r.gpu.size)
+  if a.check:
+   for name in ('station','hangar','station'):
+    r.switch(name)
+    r.draw(run.camera94(),depth=a.depth,history=False)
+    assert len(r.gpu.raw)==768*432*4*a.scale*a.scale
+    assert struct.unpack_from('<I',run.buf,20000)[0]==11
+    if name=='hangar':
+     assert all(struct.unpack_from('<8f',run.buf,20064+i*32)==(0.,)*8 for i in (6,7))
+    print(name,'GPU OK')
+   return
+  go=event(None,False,False,prefix+'Request');done=event(None,False,False,prefix+'Done')
+  if not go or not done:raise ct.WinError(ct.get_last_error())
+  with mmap.mmap(-1,796+N+2560*1440*24+12,tagname=prefix+'Buffer') as mem:
+   print('Initialisiere Bildkanal ...')
+   g=r.gpu
+   g.p.stdin.write(struct.pack('<II',0xfffffffc,int(a.test)));g.p.stdin.flush()
+   if g.p.stdout.read(4)!=b'MAP1':raise RuntimeError('Bildkanal')
+   g.mapped103=True
+   r.draw(run.camera94(),depth=a.depth,history=False)
+   print('Bildkanal aktiv | V16.4 bereit. Im Cockpit F10, dann F11.',flush=True)
+   last=0;count=0;requests=0;err='';prev=struct.unpack_from('<Q',mem,16)[0];prior=None
+   if a.test:
+    import subprocess
+    client=subprocess.Popen([str(Path('verify/client.exe').resolve())],cwd='verify')
+    deadline=time.monotonic()+15
+   while True:
+    if a.test:
+     if client.poll() is not None:
+      if client.returncode:raise RuntimeError('Testclient '+str(client.returncode))
+      print('IPC replay passed',flush=True)
+      return
+     if time.monotonic()>deadline:
+      client.kill();client.wait();raise TimeoutError('Testclient')
+    state=wait(go,100)
+    if state==0:
+     requests+=1
+     token=mem[:8]
+     try:
+      raw=mem[32:744]
+      key,f,_,support,cam,_,_=rx.decode(raw)
+      if key[2]!=2 or support!=33:raise ValueError('Pose/Geometrie')
+      d=struct.unpack_from('<6d',mem,744)
+      if not all(math.isfinite(x) and 0<=x<1e10 for x in d[3:]):raise ValueError('RGB')
+      q=rx.SHIP.unpack_from(raw)[-5:-1]
+      light.sun.value=(local(d[:3],q),d[3:]) if max(d[3:])>0 else ((0,1,0),(0,0,0))
+      profile,illum=light.sample(None)
+      if profile!=r.name:
+       prior=None; r.switch(profile)
+      r.draw(cam,depth=a.depth,history=prior==(key,f-1),illum=illum)
+      prior=(key,f)
+      if token!=mem[:8]:continue
+      if not g.hit&1:
+       raise ValueError('Keine Geometrie im Bild')
+      struct.pack_into('<I',mem,24,a.scale);count+=1;err=''
+     except (ValueError,ArithmeticError,struct.error) as exc:
+      struct.pack_into('<I',mem,24,0);err=str(exc)
+     if token==mem[:8]:
+      mem[8:16]=token;signal(done)
+    elif state!=258:raise ct.WinError(ct.get_last_error())
+    now=time.monotonic()
+    if now-last>=1:
+     applied=struct.unpack_from('<Q',mem,16)[0];skipped=struct.unpack_from('<I',mem,28)[0]
+     msg='ERSATZ AKTIV' if applied>prev else 'KEIN ERSATZ'
+     if not count and not a.test:
+      snapshot=rx.snapshot(rx.NAME)
+      msg+=' | '+('Scene.V1 fehlt - F10 pruefen' if isinstance(snapshot,str) else 'Kamera vorhanden - F11 / HUD / Meshes pruefen')
+     stats='keine Stichprobe'
+     if count and g.hit>>1:
+      sample=np.frombuffer(mem,'u1',N,792).reshape(-1,4)[::503].copy()
+      exterior=sample[sample[:,3]==69,:3]
+      if len(exterior):
+       peak=exterior.max(axis=1)
+       stats=f'Schwarz {np.mean(peak==0):.1%} Dunkel {np.mean(peak<=8):.1%} Median {np.median(peak):.0f} n={len(peak)}'
+     line=f'{time.ctime()} {msg} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | Welt {int.from_bytes(mem[792+N:796+N],"little")} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} | GPU {r.gpu.ms:.2f} ms {err}'
+     print(line,flush=True)
+     with open('Test164.log' if a.test else 'Live164.log','a') as log:print(line,file=log)
+     last=now;prev=applied;count=0;requests=0
+ finally:r.close();close(lock)
+if __name__=='__main__':
+ try:main()
+ except KeyboardInterrupt:pass
