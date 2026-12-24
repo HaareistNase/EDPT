@@ -37,3 +37,5 @@ Live166.log enthält Punkte, Spots, HUD-Lichter und Proben. Die Zahlen hängen v
 ## Lokale Tests
 
 Die Quellversion benötigt dieselben lokalen Abhängigkeiten wie V165 und für den Decodervergleich V147. Zuerst python fixture166.py, dann neural.cmd, incremental.cmd und check.cmd ausführen. Die Fixture nutzt die lokale V140-Aufnahme 16544_37366_4556296. Danach python -B sync.py --test --scene hangar und python -B rollbacktest.py starten. Nach eigenem DLL-Bau den Hash in wechsel.py prüfen. Die lokale Vorschau zeigt das Replay vor dem nativen HUD und der finalen Farbwiedergabe. Die Git-Version enthält keine Aufnahmen, Spielressourcen oder kompilierten Dateien.
+
+Der Worker bindet dxgi.lib direkt aus dem Windows SDK ein. Die Proxy-Importbibliothek heißt edpt_proxy166c.lib. Vor der Auslieferung im Paketordner python -B sync.py --check --scene hangar ausführen. Der Worker muss ohne EDPT166.testbin starten.
