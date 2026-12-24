@@ -8,8 +8,7 @@ float2 tile166(float3 p){
 }
 bool clear166(float3 p,float eps,float3 d,float reach){
  if(reach<=eps)return false;
- float3 x,n,face,glow;uint id;Mat m;float tr;
- return !segment(eye166()+ship166(p),ship166(d),eps,reach,x,n,id,face,m,glow,false,tr)&&tr>.5;
+ return shadow168(eye166()+ship166(p),ship166(d),eps,reach)>.5;
 }
 float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V){
  float3 h=normalize(L+V);

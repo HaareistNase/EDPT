@@ -1,14 +1,14 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V167 – Stationslicht aus V147 im Live-Renderer
+## V168 – Schatten und GPU-Messung
 
 EDPT erweitert [EDPE](https://github.com/filispeen/EDPE) und baut auf Vorarbeiten von [ED-UP](https://github.com/characterecho-sean/ed-unofficial-patch) auf. Siehe [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md).
 
-**V167 ist der aktuelle Live-Test.** Der Renderer liest die Punkt- und Spotlichter des Spiels, berechnet ihre Abschattung mit DXR und passt die indirekte Beleuchtung an die verbleibende gemessene Lichtenergie an. Die Lichtmessung ersetzt die pauschale Aufhellung aus V165. Für nahe Flächen wird der Lichtbeitrag des zuletzt gezeichneten HUD berücksichtigt.
+**V168 ist der aktuelle Live-Test.** Der Worker nutzt die Spiel-DLL von V167 und beendet Schattenabfragen bei festgestellter Verdeckung frühzeitig. Der Renderer liest die Punkt- und Spotlichter des Spiels, berechnet ihre Abschattung mit DXR und passt die indirekte Beleuchtung an die verbleibende gemessene Lichtenergie an. Die Lichtmessung ersetzt die pauschale Aufhellung aus V165. Für nahe Flächen wird der Lichtbeitrag des zuletzt gezeichneten HUD berücksichtigt.
 
 Die Verfahren aus V147 laufen mit dem dynamischen Tiefengitter, vier versetzten DXR-Durchläufen und DLSS Ray Reconstruction von 2560 × 1440 auf 3840 × 2160. Die 4K-Ausgabe bleibt als gemeinsame D3D12/D3D11-Textur auf der GPU. Die Lichtanpassung verarbeitet Eingangsdaten auf der CPU parallel zum GPU-Aufbau des Szenengitters. Bildqualität hat hier Vorrang vor Bildrate.
 
-33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. V167 schreibt das gesamte Bild vor dem nativen HUD. Die Instrumente nutzen projizierte HDR-Emission und freie Strahlen ohne Tiefe den Hintergrund aus dem Spiel. Die Animation ist im Spiel zu prüfen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
+33 starre Cockpit-Meshes und die aus sichtbaren Tiefen- und Materialdaten rekonstruierte Geometrie werden gemeinsam mit DXR abgefragt. Außerhalb des Sichtfelds fehlt dynamische Geometrie. V168 schreibt das gesamte Bild vor dem nativen HUD. Die Instrumente nutzen projizierte HDR-Emission und freie Strahlen ohne Tiefe den Hintergrund aus dem Spiel. Die Animation ist im Spiel zu prüfen. Die erreichbare Bildrate und die schwarzen Seitenflächen müssen im Spiel geprüft werden.
 
 [Bedienung und Rückwechsel](V166/README.md) · [Datenfluss und Tests](agentens.md)
 

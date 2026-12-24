@@ -39,10 +39,11 @@ class Preview96(GPU):
             self.ms,self.samples,self.published,self.ack=struct.unpack('<dIQQ',self.p.stdout.read(28))
             return None
         if getattr(self,'mapped103',False):
-            if self.p.stdout.read(4)!=b'GPU1':raise RuntimeError('GPU return queue')
+            if self.p.stdout.read(4)!=b'GPU2':raise RuntimeError('GPU return queue')
             notify=getattr(self,'queued167',None)
             if notify:notify()
             self.hit,self.ms,self.samples=struct.unpack('<IdI',self.p.stdout.read(16))
+            self.parts=struct.unpack('<4d',self.p.stdout.read(32))
             return
         pixels=self.p.stdout.read(self.size[0]*self.size[1]*4)
         if len(pixels)!=self.size[0]*self.size[1]*4:raise RuntimeError('GPU frame failed')
@@ -52,6 +53,7 @@ class Preview96(GPU):
         self.ms,self.samples=struct.unpack('<dI',self.p.stdout.read(12))
         if self.output==2:
             self.published,self.ack=struct.unpack('<QQ',self.p.stdout.read(16))
+            self.parts=struct.unpack('<4d',self.p.stdout.read(32))
         self.emit,self.secondary,self.secondary_emit=[np.count_nonzero(flags&bit) for bit in (16,32,64)]
         self.textured=np.count_nonzero(flags&8)
         self.smooth=np.count_nonzero(flags&2)

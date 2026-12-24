@@ -62,7 +62,7 @@ def main():
    if g.p.stdout.read(4)!=b'MAP1':raise RuntimeError('Bildkanal')
    g.mapped103=True
    r.draw(run.camera94(),depth=a.depth,history=False)
-   print('Bildkanal aktiv | V16.7 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
+   print('Bildkanal aktiv | V16.8 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
    print("Lichtberechnung", "C++" if lights166._predict else "Python", flush=True)
    timings=[]
    # Validate the first frame synchronously. Then allow the game to submit HUD
@@ -87,7 +87,7 @@ def main():
     if a.test:
      if client.poll() is not None:
       if client.returncode:raise RuntimeError('Testclient '+str(client.returncode))
-      if replay:print('Replay median ms (lights, render, worker, GPU, queue)',np.median(replay,axis=0)*1000)
+      if replay:print('Replay median ms (lights, render, worker, GPU, queue, grid, DXR, NGX, output)',np.median(replay,axis=0)*1000)
       print('IPC replay passed',flush=True)
       return
      if time.monotonic()>deadline:
@@ -124,7 +124,7 @@ def main():
       if released is None and token==mem[:8]:struct.pack_into('<I',mem,24,a.scale)
       count+=1;err=''
       t2=time.perf_counter()
-      row=(t1-t0,t2-t1,t2-received,g.ms/1000,(released or t2)-received)
+      row=(t1-t0,t2-t1,t2-received,g.ms/1000,(released or t2)-received,*(ms/1000 for ms in g.parts))
       timings.append(row)
       if a.test and g.hit>>1:
        replay.append(row)
@@ -145,11 +145,11 @@ def main():
      stats='GPU-Textur 4K' if count else 'keine Ausgabe'
      line=f'{time.ctime()} {msg} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | {info166} | Welt {int.from_bytes(mem[792+N:796+N],"little")} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} {err}'
      if timings:
-      prep,draw,total,gpu,ready=np.mean(timings,axis=0)*1000
-      line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms'
+      prep,draw,total,gpu,ready,grid,rays,ngx,output=np.mean(timings,axis=0)*1000
+      line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms | Gitter {grid:.2f} DXR {rays:.2f} NGX {ngx:.2f} Ausgabe {output:.2f} ms'
       timings.clear()
      print(line,flush=True)
-     with open('Test167.log' if a.test else 'Live167.log','a') as log:print(line,file=log)
+     with open('Test168.log' if a.test else 'Live168.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
  finally:r.close();close(lock)
 if __name__=='__main__':

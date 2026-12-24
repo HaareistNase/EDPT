@@ -2,16 +2,16 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## Aktueller Stand V167
+## Aktueller Stand V168
 
-Der Quellordner V166 baut V167. src/return167.h ersetzt das alte RGBA-Feld durch 64 Byte. D3D12 signalisiert ungerade Fence-Werte und D3D11 gerade. Nur der Testclient darf die 4K-Ausgabe zurücklesen. Beim Paketbau count167.bin, neural.bin, neural.exe, worker.py und EDPT167.testbin zusammen aktualisieren. Die geordnete FrameSHA-Liste der 16 Gitterbilder gegen V166C prüfen. DLL und Worker gemeinsam wechseln. Die HDR-Ebene beginnt bei Zeile 1440 im 15360 × 1680 großen Transportpuffer. Der Compositor schreibt alle Pixel. Den Test auf vollständige Ausgabe in verify/test.cpp erhalten.
+Der Quellordner V166 baut den Worker V168 für die V167-DLL. neural.exe und worker.py verwenden GPU2 für die zusätzlichen Zeitstempel. Live168.log führt die Zeiten für Gitter, DXR, NGX und Ausgabe getrennt auf. src/return167.h ersetzt das alte RGBA-Feld durch 64 Byte. D3D12 signalisiert ungerade Fence-Werte und D3D11 gerade. Nur der Testclient darf die 4K-Ausgabe zurücklesen. Beim Paketbau count167.bin, neural.bin, neural.exe, worker.py und EDPT167.testbin zusammen aktualisieren. Die geordnete FrameSHA-Liste der 16 Gitterbilder gegen V166C prüfen. DLL und Worker gemeinsam wechseln. Die HDR-Ebene beginnt bei Zeile 1440 im 15360 × 1680 großen Transportpuffer. Der Compositor schreibt alle Pixel. Den Test auf vollständige Ausgabe in verify/test.cpp erhalten.
 
 [Weg zum Live-Test](V166/README.md) · [Beleuchtungsreferenz V147](V147/)
 
 1. Die vier Draw-Hooks erkennen den Lichtpass. Die beiden instanzierten Varianten kopieren zusätzlich die VS-b2-Konstanten und die aktiven VB1- oder VS-t0-Bereiche über src/volume166.h. Maximal 128 Batches und 2 MiB Rohdaten pro Frame. Der Transport zwischen Spiel, Python und DXR ist versionsgebunden.
 2. lights166.py dekodiert die Lampen, schätzt die Leistung aus dem Lichtzuwachs, zieht den direkten Anteil ab und passt zwei Schichten gerichteter Lichtproben an. Die Tabelle enthält zusätzlich Emissionsgruppen und projizierte HUD-Lichter. Der Worker hängt sie im GPU-Puffer an das Gitter an. station166.hlsli transformiert die Lichtstrahlen aus dem Kameraraum in den Schiffsraum.
 3. fixture166.py vergleicht alle dekodierten Werte mit V147/lamps.py. In der lokalen Aufnahme stimmen 457 Punkte und 98 Spots überein. verify/volumecheck.h prüft die acht D3D11-Batches bytegenau und die getrennte HUD-Messung mit einem Testsignal. Das Stations-Replay enthält keinen nativen HUD-Pass und keine Nahgeometrie des Piloten. Die 24 Posen sind kein Test der Live-Erkennung.
-4. Im Spiel die Lampenzähler in Live167.log und die Lichtpasserkennung prüfen. Im Hangar mit F11 die Rückwand, schwarze Flecken am Rahmen, Reflexionen und die bewegten Anzeigen vergleichen. V166C als Rückfall erhalten.
+4. Im Spiel die Lampenzähler in Live168.log und die Lichtpasserkennung prüfen. Im Hangar mit F11 die Rückwand, schwarze Flecken am Rahmen, Reflexionen und die bewegten Anzeigen vergleichen. V166C als Rückfall erhalten.
 
 ## Archiv V165
 

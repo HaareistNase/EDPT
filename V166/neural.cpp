@@ -101,12 +101,12 @@ int main(int argc,char**argv){
  constexpr UINT bridgeOffset=0;
  fprintf(stderr,"V96 DXR ready\n");
  auto out=buffer("display+linear-history",N*100+(bridgeOffset?O*4:0),def,ua);
- D3D12_QUERY_HEAP_DESC queryDesc={D3D12_QUERY_HEAP_TYPE_TIMESTAMP,2,0};
+ D3D12_QUERY_HEAP_DESC queryDesc={D3D12_QUERY_HEAP_TYPE_TIMESTAMP,12,0};
  ID3D12QueryHeap* ticks;OK(d->CreateQueryHeap(&queryDesc,IID_PPV_ARGS(&ticks)));
  U freq;OK(q->GetTimestampFrequency(&freq));
  constexpr UINT raw165=2560*1440*8;
  auto inspect165=getenv("EDPT_REPLAY_HDR")?buffer("pre RR",raw165,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST):nullptr;
- auto read=buffer("read",N*4+48,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+ auto read=buffer("read",N*4+96,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
  fprintf(stderr,"\nDEFAULT/UPLOAD/READBACK=%llu/%llu/%llu\n",totals[1],totals[2],totals[3]);
 
  auto event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -123,7 +123,7 @@ int main(int argc,char**argv){
     metadata->token=token;
     // The D3D11 queue can now wait for this specific texture on the GPU.
     // Keep CPU-side allocator reuse fenced below, independent of the consumer.
-    if(fwrite("GPU1",1,4,stdout)!=4||fflush(stdout))return 3;
+    if(fwrite("GPU2",1,4,stdout)!=4||fflush(stdout))return 3;
    }
    OK(q->Signal(fence,++serial));OK(fence->SetEventOnCompletion(serial,event));
    if(WaitForSingleObject(event,5000)!=WAIT_OBJECT_0)return 2;
@@ -183,7 +183,10 @@ int main(int argc,char**argv){
    barrier={};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
    camera.m=0;
    reset167=tl.Inputs.NumDescs!=34;
+   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,10);
 #include "buildgrid.h"
+   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,11);
+   l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,10,2,read,N*4+80);
    prepared167=active16;
    if(submit())return 2;
    continue;
@@ -304,7 +307,9 @@ int main(int argc,char**argv){
   l->SetComputeRoot32BitConstants(4,52,&camera,0);
   if(!sample165)l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0);
   l->Dispatch(320,180,1);
+  l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,2*sample165+1);
   if(ai.eval(l,out,camera.endpoints,camera.pad))return 5;
+  l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,2*sample165+2);
   }
   camera.m|=32;
   l->SetPipelineState(pso);l->SetComputeRootSignature(root);
@@ -319,8 +324,9 @@ int main(int argc,char**argv){
    l->ResourceBarrier(1,&barrier);
    l->SetPipelineState(countPSO);l->Dispatch(groups167,1,1);
   }
-  l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,1);
-  l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0,2,read,N*4);l->ResourceBarrier(1,&barrier);
+  UINT finalTick=2*passes165+1;
+  l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,finalTick);
+  l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0,finalTick+1,read,N*4);l->ResourceBarrier(1,&barrier);
   barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;barrier.Transition={out,0,ua,D3D12_RESOURCE_STATE_COPY_SOURCE};
   l->ResourceBarrier(1,&barrier);if(mapped103){
    l->CopyBufferRegion(read,0,out,O*4,groups167*4);
@@ -350,8 +356,13 @@ int main(int argc,char**argv){
    fwrite(&hit,4,1,stdout);
   }
   size_t written=(mapped103||outputMode==1||outputMode==3)?O:fwrite(m,4,O,stdout);
-  U* ts=(U*)((char*)m+N*4);double ms=1000.0*(ts[1]-ts[0])/freq;
+  U* ts=(U*)((char*)m+N*4);double ms=1000.0*(ts[finalTick]-ts[0])/freq;
   if(fwrite(&ms,8,1,stdout)!=1||fwrite(&samples,4,1,stdout)!=1)return 3;
+  if(mapped103){
+   double parts[4]={active16?1000.*(ts[11]-ts[10])/freq:0.,0.,0.,1000.*(ts[finalTick]-ts[finalTick-1])/freq};
+   for(UINT i=0;i<2*passes165;i++)parts[1+(i&1)]+=1000.*(ts[i+1]-ts[i])/freq;
+   if(fwrite(parts,8,4,stdout)!=4)return 3;
+  }
   if(outputMode){
     UINT64 progress[2]={bridge.published(),bridge.acknowledged()};
     if(fwrite(progress,8,2,stdout)!=2)return 3;

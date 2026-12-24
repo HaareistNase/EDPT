@@ -226,9 +226,22 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
  }
  return false;
 }
+// A shadow ray only needs proof of occlusion. Resolve a transparent
+// candidate in depth order with the original material evaluation.
+float shadow168(float3 o,float3 d,float startT,float endT){
+ if(startT>=endT)return 1;
+ RayDesc ray={o,startT,d,endT};
+ RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
+ query.TraceRayInline(scene,0,255,ray);
+ while(query.Proceed()){}
+ if(query.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return 1;
+ uint inst=query.CommittedInstanceIndex();
+ if(inst==33 || decoded.Load(4096+256*inst)!=4)return 0;
+ float3 p,n,face,glow;uint id;Mat m;float tr;
+ return segment(o,d,startT,endT,p,n,id,face,m,glow,false,tr)?0:tr;
+}
 float visibility(float3 o,float3 d){
- float3 p,n,f,e;uint j;Mat m;float tr;
- return segment(o,d,.00005,span*6,p,n,j,f,m,e,false,tr)?0:tr;
+ return shadow168(o,d,.00005,span*6);
 }
 float3 diffuseBounce(float3 p,float3 n,float3 face,uint seed,inout uint flags){
  uint h=seed*747796405u+2891336453u;
