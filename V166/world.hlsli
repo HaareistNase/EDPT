@@ -12,6 +12,7 @@ float depth16(uint i){
 }
 // Each observed surface owns its pixel footprint. Compatible neighbours share
 // corners. At depth breaks each side ends at the edge instead of losing a cell.
+#ifndef SHARED182
 void build16(uint2 px){
  uint i=px.y*W16+px.x;
  float z=depth16(i);
@@ -42,6 +43,51 @@ void build16(uint2 px){
  }
 
 }
+#else
+void build16(uint2 px){
+ uint i=px.y*W16+px.x;
+ float z=depth16(i);
+ float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
+ // The first plane holds common top-left corners. At discontinuities
+ // the other three planes provide private vertices for each footprint.
+ uint offset=W16*H16*48+i*24;
+ uint4 ids=i+uint4(0,1,2,3)*(W16*H16);
+ if(z==0){
+  // DXR inactive triangles: a quiet NaN in the X component of each
+  // vertex excludes both missing triangles while preserving primitive IDs.
+  pixels.Store3(i*12,uint3(0x7fc00000u,0,0));
+  pixels.Store3(offset,i.xxx);
+  pixels.Store3(offset+12,i.xxx);
+  return;
+ }
+ float depths[9];
+ [unroll]for(int t=0;t<9;t++){
+  int2 q=clamp(int2(px)+int2(t%3,t/3)-1,0,int2(2559,1439));
+  depths[t]=depth16(q.y*2560+q.x);
+ }
+ [unroll]for(uint k=0;k<4;k++){
+  int2 corner=int2(px)+int2(k&1,k>>1);
+  float sum=0,count=0,lo=1e10,hi=0;
+  [unroll]for(int j=0;j<4;j++){
+   int2 q=int2(k&1,k>>1)+1-int2(j&1,j>>1);
+   float t=depths[q.y*3+q.x];
+   lo=min(lo,t);hi=max(hi,t);
+   if(t>0 && abs(t-z)<.015*min(t,z)){sum+=t;count+=1;}
+  }
+  // All four owners must accept all four samples in identical order.
+  if(k!=0 && hi-lo<.015*lo && corner.x<2560 && corner.y<1440){
+   ids[k]=corner.y*2560+corner.x;
+   continue;
+  }
+  float2 ndc=float2(corner)*float2(2./2560,-2./1440)+float2(-1,1);
+  float3 pos=eye+sum/max(1,count)*(farH.xyz+ax.xyz*ndc.x+ay.xyz*ndc.y);
+  pixels.Store3(ids[k]*12,asuint(pos));
+ }
+ pixels.Store3(offset,ids.xyz);
+ pixels.Store3(offset+12,ids.ywz);
+
+}
+#endif
 float3 unpack165(uint v){
  return float3(v&511,(v>>9)&511,(v>>18)&511)*exp2(float(v>>27)-24.);
 }

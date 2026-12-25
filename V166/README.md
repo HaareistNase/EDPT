@@ -1,4 +1,14 @@
-# EDPT V181 - DXR-Gitter und Schattenstrahlen
+# EDPT V182 - Lichtbudget und gemeinsames Weltgitter
+
+Alten Worker beenden und V182/RR-1x.cmd starten. F10 und F11 wie bisher. Die Spiel-DLL bleibt gleich. RayReconstruction.cmd verwendet standardmaessig vier Durchgaenge. Fuer den Vergleich RR-1x-Voll.cmd ohne Lichtlimit oder RR-1x-Gitter.cmd mit Limit und experimentell geteilten Vertices verwenden. Rueckweg ueber V181/RR-1x.cmd. predict166.dll und lights166.py zusammen aktualisieren (Export predict182).
+
+Live182.log zeigt RohPS vor der Begrenzung sowie Punkte und Spots nach Auswahl. Nur im Profil hangar (angedockt) gilt die gemeinsame Grenze von 256 fuer direkte Beleuchtung und Streuung. Sonne, HUD und Emission bleiben separat. Die CPU kalibriert weiter alle Hauptansichtslichter. Die native Vorhersage summiert den geometrischen Beitrag pro Kachel und Lampe. Die Auswahl priorisiert Quellen innerhalb von 10 m, dann den kalibrierten Beitrag mit einem kleinen Distanzterm. Beide GPU-Listen behalten Reihenfolge und Adressen der Lampen fuer identische Streuungs-Seeds. Der Grenzrang kann sich bei Bewegung aendern. Auf neue Highlight-Spruenge achten.
+
+Das alternative Gitter teilt Ecken nur bei vier kompatiblen Tiefen mit derselben Summenreihenfolge. An Kanten bleiben eigene Vertices. Speicher bleibt fuer den schlimmsten Fall reserviert. Im abwechselnden Hangartest mit je acht Bildern sank der Median der Gitterzeit von 6,54 auf 5,97 ms. Gitter plus DXR stieg von 54,74 auf 55,78 ms. Daher optional.
+
+V181 live hatte 43 aktive Intervalle mit vier Durchgaengen, keine RR-1x- oder Freiflugmessung. Im Hangar 157,2 ms Worker im Median. V180 RR-1x space hatte im Median 32 Punkte und 6 Spots. Der 4K-Hangarreplay mit V179-Lichtern 0/1 ergab 16 identische Bildpruefsummen gegen V181, auch beim alternativen Gitter. Auch mit den Freifluglichtern 0/1 aus V178 stimmten 16 von 16 Bildern im direkten Vergleich mit V181 ueberein. Separate Laeufe unter wechselnder Last ergaben 66,56 ms Worker ohne und 68,46 ms mit Limit. Kein belegter Zeitgewinn. 8 ms bleiben offen. compare166.py prueft die beiden Indexlisten und die Kalibrierung.
+
+## Archiv V181 - DXR-Gitter und Schattenstrahlen
 
 V180-Worker beenden und V181/RR-1x.cmd starten. Die DLL im Spiel bleibt gleich. Live181.log protokolliert die Zeiten. Zurueck mit V180/RR-1x.cmd. Die Trennung von Hauptansicht und Nebenansichten bleibt aktiv.
 

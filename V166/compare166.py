@@ -66,5 +66,19 @@ def compare():
             struct.pack_into('<I',packets[2],8,0)
         print('different bytes',sum(not a==b==c for a,b,c in zip(*packets)))
         assert packets[0]==packets[1]==packets[2]
+        # Force selection even on small captures. Verify both the volumetric
+        # and depth-sliced lists, including their common lamp address base.
+        l.prepare(mem,cam,volumes,l.Exposure173(),budget=8)
+        size=struct.unpack_from("<I",mem,l.OUTPUT)[0]
+        reduced=mem[l.OUTPUT+4:l.OUTPUT+4+size]
+        off=struct.unpack_from("<I",reduced,8)[0]
+        assert off==len(packets[2])
+        hdr=np.frombuffer(reduced,"<u4",1152,56608).reshape(-1,2)
+        assert hdr[-1].sum()==header[-1].sum()
+        idx=np.frombuffer(reduced,"<u4",len(ids),61216)
+        visible=set(idx[int(hdr[0,0]):])
+        assert 0<len(visible)<=8
+        assert set(np.frombuffer(reduced,"<u4",offset=off+9*4608))<=visible
+        assert reduced[61216+ids.nbytes:off]==packets[2][61216+ids.nbytes:]
 
 if __name__=='__main__':compare()

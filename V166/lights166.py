@@ -13,8 +13,8 @@ if _native_path.exists() and not os.getenv("EDPT_REFERENCE_LIGHTS"):
     _emitting=_native.emitting166
     _emitting.argtypes=[ctypes.c_void_p,ctypes.c_void_p]
     _emitting.restype=ctypes.c_int
-    _predict=_native.predict166
-    _predict.argtypes=[ctypes.c_void_p]*6
+    _predict=_native.predict182
+    _predict.argtypes=[ctypes.c_void_p]*7
     _predict.restype=None
     _native.merge175.restype=_native.subtract175.restype=None
     _native.samples173.restype=_native.systems173.restype=_native.hud173.restype=None
@@ -85,7 +85,7 @@ def geometry170(fov,depth,normal):
     n[(dot[:,:,0]+dot[:,:,1]+dot[:,:,2])>0]*=-1
     return p,np.ascontiguousarray(n)
 
-def predict170(lights,lists,geometry,e):
+def predict170(lights,lists,geometry,e,score=None):
     p,n=geometry
     H,W=p.shape[:2]
     predicted=np.zeros_like(e)
@@ -99,7 +99,9 @@ def predict170(lights,lists,geometry,e):
             np.cumsum([len(x) for x in lists],out=offsets[1:])
         arrays=(np.ascontiguousarray(p),np.ascontiguousarray(n),
                 np.ascontiguousarray(lights,dtype=np.float32),ids,offsets,predicted)
-        _predict(*(a.ctypes.data for a in arrays))
+        weights=np.zeros(len(ids)) if score is not None else None
+        _predict(*(a.ctypes.data for a in arrays),None if weights is None else weights.ctypes.data)
+        if score is not None:score[:]=np.bincount(ids,weights,minlength=len(lights))
     else:
         for k,ids in enumerate(lists):
             if not len(ids):continue
@@ -121,6 +123,7 @@ def predict170(lights,lists,geometry,e):
                     alignment=-(delta[inside]*src[8:11]).sum(1)/np.sqrt(q)
                     blend=np.clip((alignment-src[11])/(1-src[11]),0,1)
                     weight*=blend*blend*(3-2*blend)
+                if score is not None:score[j]+=weight.sum()
                 predicted[s][inside]+=weight[:,None]*src[4:7]
     return predicted
 
@@ -363,7 +366,7 @@ def systems173(dirs,base,e,d,table):
     if valid.any():table[valid]=np.linalg.solve(lhs[valid],rhs[valid]).transpose(0,2,1)
     return (table*.5).tobytes()
 
-def prepare(mem,cam,fixture=None,history=None):
+def prepare(mem,cam,fixture=None,history=None,budget=None):
     if not struct.unpack_from('<I',mem,SURFACE-4)[0]:return 'ohne Gitter'
     size=min(2097148,struct.unpack_from('<I',mem,INPUT)[0])
     raw=fixture if fixture is not None else mem[INPUT+4:INPUT+4+size]
@@ -383,14 +386,28 @@ def prepare(mem,cam,fixture=None,history=None):
         spots=data[data[:,11]>0]
         jobs.append(_pool169.submit(tiles,points,fov,320/180,native))
         jobs.append(_pool169.submit(tiles,spots,fov,320/180,native))
-        result=_assemble(mem,surface,points,spots,fov,jobs,history)
+        result=_assemble(mem,surface,points,spots,fov,jobs,history,budget)
         if os.getenv('EDPT_TRACE178'):
             trace178(mem,raw,cam,data)
         return result+f' Hauptansicht {views[0]} Nebenansicht verworfen {views[1]}'
     finally:
         if jobs:wait(jobs)
 
-def _assemble(mem,surface,points,spots,fov,jobs,history):
+def restrict182(packed,active):
+    # Right-align live indices so original byte addresses (medium RNG seeds)
+    # and accumulation order survive changes of the active set.
+    h=np.frombuffer(packed,"i4",1152).reshape(-1,2)
+    ids=np.frombuffer(packed,"i4",int(h[-1].sum()),4608)
+    keep=active[ids]
+    rank=np.empty(len(ids)+1,"i4")
+    rank[0]=0
+    np.cumsum(keep,out=rank[1:])
+    pad=len(ids)-int(rank[-1])
+    starts=rank[h[:,0]]
+    out=np.column_stack((starts+pad,rank[h.sum(axis=1)]-starts))
+    return out.tobytes()+bytes(4*pad)+ids[keep].tobytes()+packed[4608+4*len(ids):]
+
+def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
     native=history is not None and _predict is not None
     if native:
         geometry,dirs,base,e,d=jobs[2].result()
@@ -431,7 +448,8 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
 
     # Predictions are independent. Exposure fitting must stay in source order.
     lists,cones=jobs[-2].result(),jobs[-1].result()
-    if native:
+    limited=budget is not None and len(points)+len(spots)>budget
+    if native and not limited:
         # Snapshot positions before exposure fitting modifies RGB. Build only
         # indices concurrently; attach the calibrated records after both fits.
         unscaled=pack175(points,spots,lists,cones)
@@ -439,22 +457,42 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
         jobs.append(indexJob)
     if not native:geometry=geometry170(fov,d,normals)
     pending=[]
+    scores=[]
     for lights,groups in [(points,lists),(spots,cones)]:
+        score=np.zeros(len(lights)) if limited else None
+        scores.append(score)
         if len(lights):
-            job=_pool169.submit(predict170,lights,groups,geometry,e)
+            job=_pool169.submit(predict170,lights,groups,geometry,e,score)
             jobs.append(job)
             pending.append((lights,job))
     for lights,job in pending:
         e=subtract170(lights,job.result(),d,e,base,history,"P" if lights is points else "S")
+    npnt,nspt=len(points),len(spots)
+    if limited:
+        lamps=np.vstack((points,spots))
+        power=lamps[:,4:7].max(axis=1).astype(float)
+        dist2=np.sum(lamps[:,:3].astype(float)**2,axis=1)
+        # Diffuse coverage plus a small fallback for fog-only sources.
+        value=power*(np.concatenate(scores)+.01/(1+dist2))
+        order=np.lexsort((-value,dist2>100))
+        active=np.zeros(len(lamps),bool)
+        active[order[:budget]]=True
+        npnt=int(active[:len(points)].sum())
+        nspt=budget-npnt
+        if native:
+            packed=restrict182(pack175(points,spots,lists,cones),active)
+            indexJob=_pool169.submit(slices180,packed)
+            jobs.append(indexJob)
     fitted=systems173(dirs,base,e,d,table) if native else fit(e)
     hud=jobs[1].result()
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(jobs[0].result())
     struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
-    if native:
+    if native and not limited:
         prefix=len(unscaled)-points.nbytes-spots.nbytes
         packed=unscaled[:prefix]+points.tobytes()+spots.tobytes()
-    else:packed=pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
+    elif not native:packed=pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
+    if limited and not native:packed=restrict182(packed,active)
     packet=sources+hud+fitted+packed
     if native:
         extra=indexJob.result()
@@ -465,7 +503,7 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet
-    return f'Punkte {len(points)} Spots {len(spots)} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'
+    return f'Punkte {npnt} Spots {nspt} RohPS {len(points)}+{len(spots)} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'
 
 
 def trace178(mem,raw,cam,data):

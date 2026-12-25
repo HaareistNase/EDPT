@@ -39,9 +39,9 @@ template<class F> void parallel170(int count,F fn){
 
 // Input arrays are contiguous float32 xyz and 12-float lamp records.
 // Each tile visits its lamps in the original order. Accumulate in float64.
-extern "C" __declspec(dllexport) void predict166(
+extern "C" __declspec(dllexport) void predict182(
  const float* p,const float* normals,const float* lights,const int32_t* ids,
- const int32_t* offsets,double* out) {
+ const int32_t* offsets,double* out,double* scores) {
  parallel170(576,[&](int tile){
   if(offsets[tile]==offsets[tile+1])return;
   const int origin=(tile/32)*3200+(tile%32)*10;
@@ -73,6 +73,7 @@ extern "C" __declspec(dllexport) void predict166(
      float u=std::clamp((align-s[11])/(1.f-s[11]),0.f,1.f);
      w*=u*u*(3.f-2.f*u);
     }
+    if(scores)scores[j]+=w; // one writer per tile entry
     for(int k=0;k<3;++k)out[i+k]+=w*s[k+4];
    }
   }
