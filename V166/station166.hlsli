@@ -11,6 +11,9 @@ bool clear166(float3 p,float eps,float3 d,float reach){
  return shadow168(eye166()+ship166(p),ship166(d),eps,reach)>.5;
 }
 float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V,float specScale=1,float angularVariance=0){
+ #ifdef SINGLE172
+ if((mode&4096) && p.z<=10)specScale=0;
+ #endif
  float3 h=normalize(L+V);
  float nv=saturate(dot(N,V)),nl=saturate(dot(N,L)),nh=saturate(dot(N,h));
  float r=max(.06,m.r),a2=r*r*r*r;

@@ -300,16 +300,15 @@ float3 brdf(Mat m,float3 n,float3 v,float3 l){
  return ((1-F)*m.diffuse/3.14159265+D*g1(nv,a2)*g1(nl,a2)*F/(4*nv*nl))*nl;
 }
 #ifdef SINGLE172
-// Equal-area quadrature over the apparent sun. Sample visibility separately
-// with the existing stochastic shadow ray; no added ray traversal.
-float3 sunDisc175(Mat m,float3 n,float3 v,float3 face,float3 axis,float3 tangent,float radius){
+// Equal-area quadrature over the apparent sun, including per-sample occlusion.
+float3 sunDisc175(Mat m,float3 n,float3 v,float3 face,float3 axis,float3 tangent,float radius,float3 origin){
  float3 bitangent=cross(axis,tangent);
  float3 sum=0;
- [unroll]for(uint k=0;k<12;k++){
+ [loop]for(uint k=0;k<12;k++){
   float angle=float(k)*2.39996323;
   float2 offset=float2(cos(angle),sin(angle))*sqrt((k+.5)/12.);
   float3 l=normalize(axis+radius*(offset.x*tangent+offset.y*bitangent));
-  if(dot(l,face)>0)sum+=brdf(m,n,v,l);
+  if(dot(l,face)>0 && dot(l,n)>0)sum+=visibility(origin,l)*brdf(m,n,v,l);
  }
  return sum/12;
 }
@@ -562,17 +561,16 @@ void main(uint3 k:SV_DispatchThreadID){
   if((albedo.rid||distance(p,o)<4)&&(opts()&524288))c+=localLighting(p,n,face,-d,albedo);
   if(!depth&&(opts()&1048576)&&(opts()&16384))c+=environment(p,n,face,-d,albedo);
 #ifdef SINGLE172
-  if(sunRGB.w>0 && vis>0 && light>0){
+  if(sunRGB.w>0){
    float3 axis=normalize(sunDir.xyz);
    float disc=min(.25,.07257*sqrt(max(0,sunRGB.r)/1418.));
    float width=max(.011,albedo.r*albedo.r);
-   float3 response=brdf(albedo,n,-d,l);
-   // Only narrow highlights near the reflected solar disc need integration.
    float3 separation=reflect(d,n)-axis;
+   // No stochastic visibility gate around the integrated highlight.
    if((mode&512) && (albedo.rid||distance(p,o)<4) && disc>.1*width &&
-      dot(separation,separation)<(disc+6*width)*(disc+6*width))
-    response=sunDisc175(albedo,n,-d,face,axis,sunX,disc);
-   c+=vis*response*sunRGB.rgb*sunRGB.w;
+      dot(separation,separation)<(disc+6*width)*(disc+6*width)){
+    c+=sunDisc175(albedo,n,-d,face,axis,sunX,disc,p+face*.0001)*sunRGB.rgb*sunRGB.w;
+   }else if(vis>0 && light>0)c+=vis*brdf(albedo,n,-d,l)*sunRGB.rgb*sunRGB.w;
   }
 #else
   if(light>0)c+=vis*brdf(albedo,n,-d,l)*sunRGB.rgb*sunRGB.w;

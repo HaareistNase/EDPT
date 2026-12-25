@@ -70,6 +70,7 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  std::string h=R"(
  struct Mat{float3 diffuse,f0;float r;};
  #define SINGLE172
+ float visibility(float3 origin,float3 l){return origin.x==0 || l.x>0 ? 1 : 0;}
  )"+source.substr(brdf,endDisc+6-brdf)+R"(
  static float4 farH=float4(0,0,1,0),ax=float4(1,0,0,0),ay=float4(0,1,0,0);
  static uint mode=256;
@@ -89,7 +90,7 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
   float3 n=float3(0,0,1),x=float3(1,0,0);
   float3 l=normalize(n+x*(.07257*id/3));
   results[4+id]=brdf(m,n,n,l).r;
-  results[8+id]=sunDisc175(m,n,n,n,n,x,.07257).r;
+  results[8+id]=sunDisc175(m,n,n,n,n,x,.07257,float3(id>=2?1:0,0,0)).r;
  })";
  ComPtr<ID3DBlob> code,errors;
  auto hr=D3DCompile(h.data(),h.size(),nullptr,nullptr,nullptr,"main","cs_5_0",0,0,&code,&errors);
@@ -114,7 +115,8 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  printf("Sky direct %.4f reflected %.4f broad %.4f hangar %.4f\n",v[0],v[1],v[2],v[3]);
  assert(v[0]==8 && fabs(v[1]-.012)<.00001 && v[2]==8 && v[3]==8);
  printf("Solar highlight center %.4f edge %.4f integrated %.4f\n",v[4],v[7],v[8]);
- assert(v[4]>v[8] && v[8]>v[7] && v[8]==v[9] && v[9]==v[10] && v[10]==v[11]);
+ assert(v[4]>v[8] && v[8]>v[7] && v[8]==v[9] && v[10]>0 && v[10]<v[8] && v[10]==v[11]);
+ printf("Partial solar visibility %.4f\n",v[10]);
  dc->Unmap(read.Get(),0);
 }
 

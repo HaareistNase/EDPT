@@ -2,7 +2,13 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## V175 - RR-1x und Glanzlichter
+## V176 - Sichtbarkeit von Glanzlichtern
+
+V175 flackert laut Live-Test weiterhin. Alle 20 aktiven Logintervalle liefen im Profil station space. Das Log identifiziert keine einzelne Lichtquelle. Bei nahen Sonnenreflexen im Integrationsbereich wird die Sichtbarkeit jetzt pro Richtung der Sonnenscheibe getestet. Das kann bis zu 12 weitere Schattenstrahlen je betroffenem Pixel kosten. GPU-Test mit teilweiser Verdeckung und Weltraum-Replay bestanden. Live-Ergebnis offen.
+
+Worker beenden, V176/RR-1x.cmd starten, F10 und F11 wie gewohnt. V172-DLL behalten. Log Live176.log. Falls es weiter flackert, Worker beenden und Glanztest.cmd im gleichen Blickwinkel nutzen. Nur dieser Vergleich deaktiviert den nahen Glanzanteil aus lit166 fuer Lampen, Emissionsgruppen und Instrumente. Sonne, indirekte Pfade und HUD-Anzeige bleiben aktiv. Danach wieder RR-1x.cmd verwenden. Rueckweg ueber V175/RR-1x.cmd.
+
+## Archiv V175 - RR-1x und Glanzlichter
 
 V172-DLL behalten. Alten Worker beenden, V175/RR-1x.cmd starten und wie gewohnt F10 und F11 verwenden. Zurueck mit dem V174-Worker. Logdatei Live175.log. Shader, predict166.dll und Python-Dateien gemeinsam wechseln.
 

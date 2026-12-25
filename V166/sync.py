@@ -159,7 +159,7 @@ def main():
       line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms | Gitter {grid:.2f} DXR {rays:.2f} NGX {ngx:.2f} Ausgabe {output:.2f} ms'
       timings.clear()
      print(line,flush=True)
-     with open('Test175.log' if a.test else 'Live175.log','a') as log:print(line,file=log)
+     with open('Test176.log' if a.test else 'Live176.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
  finally:r.close();close(lock)
 if __name__=='__main__':

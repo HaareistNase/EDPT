@@ -315,7 +315,7 @@ int main(int argc,char**argv){
   }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
-  if(active16 && passes171==1)camera.m|=512;
+  if(active16 && passes171==1){camera.m|=512;if(getenv("EDPT_TEST176"))camera.m|=4096;}
   UINT passes165=active16?passes171:1;
   for(UINT sample165=0;sample165<passes165;sample165++){
    if(sample165){
