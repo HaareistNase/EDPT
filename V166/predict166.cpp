@@ -197,3 +197,56 @@ extern "C" __declspec(dllexport) void hud173(const uint32_t* raw,const float* lu
   }
  });
 }
+
+// Keep the original lamp order, including the offset of every volume sample.
+extern "C" __declspec(dllexport) int tiles175(int n,const uint8_t* h,const uint8_t* v,
+ int* offsets,int* ids){
+ int used=0;
+ for(int y=0;y<18;y++)for(int x=0;x<32;x++){
+  offsets[y*32+x]=used;
+  for(int j=0;j<n;j++)if(h[x*n+j]&&v[y*n+j])ids[used++]=j;
+ }
+ offsets[576]=used;return used;
+}
+extern "C" __declspec(dllexport) void merge175(int np,const int* po,const int* pi,
+ const int* so,const int* si,int* header,int* ids){
+ int n=0;
+ for(int k=0;k<576;k++){
+  int start=n;
+  for(int j=po[k];j<po[k+1];j++)ids[n++]=pi[j];
+  for(int j=so[k];j<so[k+1];j++)ids[n++]=np+si[j];
+  header[2*k]=start;header[2*k+1]=n-start;
+ }
+}
+extern "C" __declspec(dllexport) int ratios175(const double* predicted,const double* base,
+ const double* energy,const float* depth,double* ratios){
+ int used=0;
+ for(int i=0;i<57600;i++){
+  int j=i*3;
+  double pred=(predicted[j]*base[j]+predicted[j+1]*base[j+1]+predicted[j+2]*base[j+2])/3.;
+  double obs=(energy[j]+energy[j+1]+energy[j+2])/3.;
+  if(pred>1&&obs>.0001&&obs<5&&depth[i]>0)ratios[used++]=obs/pred;
+ }
+ return used;
+}
+extern "C" __declspec(dllexport) void subtract175(const double* predicted,const double* base,
+ double* energy,double factor){
+ for(int i=0;i<57600*3;i++)energy[i]=std::max(0.,energy[i]-predicted[i]*factor*base[i]);
+}
+
+// Keep a second index for nearby shading points only. Original IDs, addresses
+// and order are retained for volumetric sampling and all distant hits.
+extern "C" __declspec(dllexport) int near175(const int* header,const int* ids,
+ const float* lamps,int* compact,int* output){
+ int n=0;
+ for(int k=0;k<576;k++){
+  int start=n;
+  for(int j=0;j<header[k*2+1];j++){
+   int id=ids[header[k*2]+j];
+   const float* l=lamps+12*id;
+   if(l[2]-l[3]<=10.125f)output[n++]=id;
+  }
+  compact[2*k]=start;compact[2*k+1]=n-start;
+ }
+ return n;
+}

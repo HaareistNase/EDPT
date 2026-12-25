@@ -16,6 +16,7 @@ if _native_path.exists() and not os.getenv("EDPT_REFERENCE_LIGHTS"):
     _predict=_native.predict166
     _predict.argtypes=[ctypes.c_void_p]*6
     _predict.restype=None
+    _native.merge175.restype=_native.subtract175.restype=None
     _native.samples173.restype=_native.systems173.restype=_native.hud173.restype=None
 
 SURFACE=796+64
@@ -24,7 +25,10 @@ OUTPUT=INPUT+2097152
 HUD=OUTPUT+8388608+4
 SIZE=HUD+259201*4+4
 
-def tiles(lights,fov,aspect):
+def pointers175(*arrays):
+    return [ctypes.c_void_p(a.ctypes.data) for a in arrays]
+
+def tiles(lights,fov,aspect,compact=False):
     # Four side planes per tile. The radius is tested against normalized planes.
     t=np.tan(np.radians(fov/2))
     x,y,z,r=lights[:,:4].T
@@ -33,7 +37,33 @@ def tiles(lights,fov,aspect):
         return (d[:-1]>=-r)&(d[1:]<=r)
     horiz=sides(x,np.linspace(-t*aspect,t*aspect,33))
     vert=sides(-y,np.linspace(-t,t,19))
+    if compact:
+        offsets=np.empty(577,'i4')
+        ids=np.empty(576*len(lights),'i4')
+        h,v=map(np.ascontiguousarray,(horiz,vert))
+        used=_native.tiles175(len(lights),*pointers175(h,v,offsets,ids))
+        return offsets,ids[:used]
     return [np.flatnonzero(row&col) for row in vert for col in horiz]
+
+def pack175(points,spots,lists,cones):
+    header=np.empty((576,2),'i4')
+    ids=np.empty(len(lists[1])+len(cones[1]),'i4')
+    _native.merge175(len(points),*pointers175(*lists,*cones,header,ids))
+    return header.tobytes()+ids.tobytes()+points.tobytes()+spots.tobytes()
+
+def near175(packet,packed):
+    # Header offset in bytes relative to the emitter table. Zero means full list.
+    header=np.frombuffer(packed,'i4',1152)
+    count=int(header[-2])+int(header[-1])
+    ids=np.frombuffer(packed,'i4',count,4608)
+    lamps=np.frombuffer(packed,'f4',offset=4608+4*count)
+    compact=np.empty_like(header)
+    output=np.empty_like(ids)
+    n=_native.near175(*pointers175(header,ids,lamps,compact,output))
+    if n<count and len(packet)+4608+4*n<=8388608:
+        struct.pack_into('<I',packet,8,len(packet))
+        packet.extend(compact.tobytes())
+        packet.extend(output[:n].tobytes())
 
 def pack(lights,lists):
     header=np.zeros((576,2),'<u4')
@@ -60,10 +90,13 @@ def predict170(lights,lists,geometry,e):
     H,W=p.shape[:2]
     predicted=np.zeros_like(e)
     if _predict is not None and (H,W)==(180,320) and predicted.dtype==np.float64:
-        ids=np.concatenate(lists).astype(np.int32)
-        offsets=np.empty(577,np.int32)
-        offsets[0]=0
-        np.cumsum([len(x) for x in lists],out=offsets[1:])
+        if isinstance(lists,tuple):
+            offsets,ids=lists
+        else:
+            ids=np.concatenate(lists).astype(np.int32)
+            offsets=np.empty(577,np.int32)
+            offsets[0]=0
+            np.cumsum([len(x) for x in lists],out=offsets[1:])
         arrays=(np.ascontiguousarray(p),np.ascontiguousarray(n),
                 np.ascontiguousarray(lights,dtype=np.float32),ids,offsets,predicted)
         _predict(*(a.ctypes.data for a in arrays))
@@ -95,6 +128,14 @@ def mean170(rgb):
     return (rgb[:,:,0]+rgb[:,:,1]+rgb[:,:,2])/3
 
 def subtract170(lights,predicted,depth,e,base,history,kind):
+    if history is not None and _predict is not None:
+        ratios=np.empty(57600)
+        n=_native.ratios175(*pointers175(predicted,base,e,depth,ratios))
+        factor=np.clip(np.percentile(ratios[:n],35),1e-6,.02) if n>100 else 1/(256*4*np.pi)
+        factor=history.update(kind,factor,n)
+        lights[:,4:7]*=factor
+        _native.subtract175(*pointers175(predicted,base,e),ctypes.c_double(factor))
+        return e
     pred=mean170(predicted*base)
     obs=mean170(e)
     ok=(pred>1)&(obs>.0001)&(obs<5)&(depth>0)
@@ -255,6 +296,8 @@ class Exposure173:
     def __init__(self):
         self.last={}
         self.trace={}
+        self.spotWindow=[]
+        self.specDelta=0.
 
     def update(self,kind,value,n):
         previous=self.last.get(kind)
@@ -266,6 +309,18 @@ class Exposure173:
                 target=min(previous*1.6,max(previous*.625,value))
                 result=previous+.35*(target-previous)
         if n>100:self.last[kind]=result
+        if kind=='S':
+            self.specDelta=0.
+            if n>100:
+                self.spotWindow=(self.spotWindow+[float(result)])[-3:]
+                if len(self.spotWindow)==3:
+                    # Only if this frame leaves the range of the two prior
+                    # estimates. Individual lamp power and diffuse stay live.
+                    median=sorted(self.spotWindow)[1]
+                    ratio=median/result
+                    if abs(ratio-1)>.075:
+                        self.specDelta=min(1.15,max(.85,ratio))-1.
+            self.trace['spec']=round(1+self.specDelta,4)
         self.trace[kind]=f'{n}/{value:.3g}/{result:.3g}'
         return result
 
@@ -303,8 +358,8 @@ def prepare(mem,cam,fixture=None,history=None):
         data=decode(raw)
         points=data[data[:,11]==0]
         spots=data[data[:,11]>0]
-        jobs.append(_pool169.submit(tiles,points,fov,320/180))
-        jobs.append(_pool169.submit(tiles,spots,fov,320/180))
+        jobs.append(_pool169.submit(tiles,points,fov,320/180,native))
+        jobs.append(_pool169.submit(tiles,spots,fov,320/180,native))
         return _assemble(mem,surface,points,spots,fov,jobs,history)
     finally:
         if jobs:wait(jobs)
@@ -364,7 +419,11 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(jobs[0].result())
     struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
-    packet=sources+hud+fitted+pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
+    packed=pack175(points,spots,lists,cones) if native else pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
+    packet=sources+hud+fitted+packed
+    if native:
+        near175(packet,packed)
+        if len(spots):struct.pack_into('<f',packet,12,history.specDelta)
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet

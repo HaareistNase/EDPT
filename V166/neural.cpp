@@ -113,6 +113,14 @@ int main(int argc,char**argv){
  auto event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  if(!event)return 2;
  U serial=0;
+ bool pendingGrid175=false;
+ auto waitGrid175=[&]()->int{
+   if(!pendingGrid175)return 0;
+   OK(fence->SetEventOnCompletion(serial,event));
+   if(WaitForSingleObject(event,5000)!=WAIT_OBJECT_0)return 2;
+   pendingGrid175=false;
+   OK(d->GetDeviceRemovedReason());return 0;
+ };
  auto submit=[&](Bridge73* pub=nullptr,Return167* metadata=nullptr,UINT64 token=0)->int{
    OK(l->Close()); ID3D12CommandList* lists[]={l};
    q->ExecuteCommandLists(1,lists);
@@ -128,6 +136,7 @@ int main(int argc,char**argv){
    }
    OK(q->Signal(fence,++serial));OK(fence->SetEventOnCompletion(serial,event));
    if(WaitForSingleObject(event,5000)!=WAIT_OBJECT_0)return 2;
+   pendingGrid175=false;
    OK(d->GetDeviceRemovedReason());return 0;
  };
  D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -144,7 +153,9 @@ int main(int argc,char**argv){
  bool prepared167=false,reset167=false;
  UINT count;
  while(fread(&count,4,1,stdin)==1){
-  // Previous dispatch/build has completed its fence before any upload.
+  // The normal draw appends to the same allocator. Drain before any
+  // other command can reuse mapped inputs or reset that allocator.
+  if(count && pendingGrid175 && waitGrid175())return 2;
   if(count==0xfffffffcu){
    UINT test;if(fread(&test,4,1,stdin)!=1||mapped103||outputMode)return 4;
    auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test167.Buffer)":LR"(Local\EDPT167.Buffer)");
@@ -193,7 +204,13 @@ int main(int argc,char**argv){
    l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,11);
    l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,10,2,read,N*4+80);
    prepared167=active16;
-   if(submit())return 2;
+   if(active16 && passes171==1){
+    // Same direct queue guarantees build -> trace. The light upload is in
+    // the disjoint range after bytes16. The final fence covers both lists.
+    OK(l->Close());ID3D12CommandList* gridLists[]={l};
+    q->ExecuteCommandLists(1,gridLists);
+    OK(q->Signal(fence,++serial));pendingGrid175=true;
+   }else if(submit())return 2;
    continue;
   }
   if(count) samples=sequence=0;
@@ -213,7 +230,8 @@ int main(int argc,char**argv){
    if(got!=bytes)return 4;
    fwrite("VTX1",1,4,stdout);fflush(stdout);continue;
   }
-  OK(alloc->Reset());OK(l->Reset(alloc,nullptr));
+  if(!pendingGrid175){OK(alloc->Reset());}
+  OK(l->Reset(alloc,nullptr));
   barrier={};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
   if(count){
    if(count>limit)return 4;
@@ -379,6 +397,7 @@ int main(int argc,char**argv){
  }
  fprintf(stderr,"V16 world frames=%u\n",worldFrames);
  fprintf(stderr,"closed frames=%u BLAS=%zu TLAS=%u\n",frames,assets.size(),builds);
+ if(waitGrid175())return 2;
  countPSO->Release();ai.close(d);ticks->Release();CloseHandle(event);
  l->Release();alloc->Release();fence->Release();q->Release();
  for(auto b:owned)b->Release();

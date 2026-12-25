@@ -27,7 +27,10 @@
    l->SetComputeRootShaderResourceView(2,ib->GetGPUVirtualAddress());
    l->SetComputeRootShaderResourceView(5,surfaceGPU->GetGPUVirtualAddress());
    l->SetComputeRootUnorderedAccessView(3,va16);
-   camera.m|=64;l->SetComputeRoot32BitConstants(4,52,&camera,0);camera.m&=~64u;
+   camera.m|=64;
+   if(!worldFrames)camera.m|=2048;
+   l->SetComputeRoot32BitConstants(4,52,&camera,0);
+   camera.m&=~(64u|2048u);
    l->Dispatch(320,180,1);
    D3D12_RESOURCE_BARRIER tr{};tr.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
    tr.Transition={grid,0,ua,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};

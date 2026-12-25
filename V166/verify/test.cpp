@@ -64,7 +64,13 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  auto start=source.find("float3 reflectedSky174(");
  auto end=source.find("bool segment(",start);
  assert(start!=std::string::npos && end!=std::string::npos);
+ auto brdf=source.find("float3 schlick(float3");
+ auto endDisc=source.find("#endif",brdf);
+ assert(brdf!=std::string::npos && endDisc!=std::string::npos);
  std::string h=R"(
+ struct Mat{float3 diffuse,f0;float r;};
+ #define SINGLE172
+ )"+source.substr(brdf,endDisc+6-brdf)+R"(
  static float4 farH=float4(0,0,1,0),ax=float4(1,0,0,0),ay=float4(0,1,0,0);
  static uint mode=256;
  static float4 sunDir;
@@ -79,6 +85,11 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  [numthreads(4,1,1)]void main(uint id:SV_GroupIndex){
   sunDir=float4(0,1,0,id==3?1:0);broad=id==2;
   results[id]=sky166C(float3(0,0,1),.6,id!=0).r;
+  Mat m;m.f0=.06;m.diffuse=.15;m.r=.09;
+  float3 n=float3(0,0,1),x=float3(1,0,0);
+  float3 l=normalize(n+x*(.07257*id/3));
+  results[4+id]=brdf(m,n,n,l).r;
+  results[8+id]=sunDisc175(m,n,n,n,n,x,.07257).r;
  })";
  ComPtr<ID3DBlob> code,errors;
  auto hr=D3DCompile(h.data(),h.size(),nullptr,nullptr,nullptr,"main","cs_5_0",0,0,&code,&errors);
@@ -86,13 +97,13 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  assert(SUCCEEDED(hr));
  ComPtr<ID3D11ComputeShader> cs;
  assert(SUCCEEDED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&cs)));
- D3D11_BUFFER_DESC b{16,D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS};
+ D3D11_BUFFER_DESC b{48,D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS};
  ComPtr<ID3D11Buffer> gpu,read;
  assert(SUCCEEDED(d->CreateBuffer(&b,nullptr,&gpu)));
  b.Usage=D3D11_USAGE_STAGING;b.BindFlags=0;b.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
  assert(SUCCEEDED(d->CreateBuffer(&b,nullptr,&read)));
  D3D11_UNORDERED_ACCESS_VIEW_DESC view{DXGI_FORMAT_R32_FLOAT,D3D11_UAV_DIMENSION_BUFFER};
- view.Buffer.NumElements=4;
+ view.Buffer.NumElements=12;
  ComPtr<ID3D11UnorderedAccessView> out;
  assert(SUCCEEDED(d->CreateUnorderedAccessView(gpu.Get(),&view,&out)));
  dc->CSSetShader(cs.Get(),nullptr,0);dc->CSSetUnorderedAccessViews(0,1,out.GetAddressOf(),nullptr);
@@ -102,6 +113,8 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  auto v=(float*)mapped.pData;
  printf("Sky direct %.4f reflected %.4f broad %.4f hangar %.4f\n",v[0],v[1],v[2],v[3]);
  assert(v[0]==8 && fabs(v[1]-.012)<.00001 && v[2]==8 && v[3]==8);
+ printf("Solar highlight center %.4f edge %.4f integrated %.4f\n",v[4],v[7],v[8]);
+ assert(v[4]>v[8] && v[8]>v[7] && v[8]==v[9] && v[9]==v[10] && v[10]==v[11]);
  dc->Unmap(read.Get(),0);
 }
 

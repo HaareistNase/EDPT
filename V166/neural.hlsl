@@ -299,6 +299,21 @@ float3 brdf(Mat m,float3 n,float3 v,float3 l){
  float3 F=schlick(m.f0,dot(v,h));
  return ((1-F)*m.diffuse/3.14159265+D*g1(nv,a2)*g1(nl,a2)*F/(4*nv*nl))*nl;
 }
+#ifdef SINGLE172
+// Equal-area quadrature over the apparent sun. Sample visibility separately
+// with the existing stochastic shadow ray; no added ray traversal.
+float3 sunDisc175(Mat m,float3 n,float3 v,float3 face,float3 axis,float3 tangent,float radius){
+ float3 bitangent=cross(axis,tangent);
+ float3 sum=0;
+ [unroll]for(uint k=0;k<12;k++){
+  float angle=float(k)*2.39996323;
+  float2 offset=float2(cos(angle),sin(angle))*sqrt((k+.5)/12.);
+  float3 l=normalize(axis+radius*(offset.x*tangent+offset.y*bitangent));
+  if(dot(l,face)>0)sum+=brdf(m,n,v,l);
+ }
+ return sum/12;
+}
+#endif
 #include "lighting.hlsli"
 float3 glossy(float3 p,float3 n,float3 f,float3 v,Mat m,uint seed,inout uint flags){
  uint k=seed*747796405u+12345u;
@@ -546,7 +561,22 @@ void main(uint3 k:SV_DispatchThreadID){
   glow*=profileMode==2?asfloat(decoded.Load(addr+8)):1;
   if((albedo.rid||distance(p,o)<4)&&(opts()&524288))c+=localLighting(p,n,face,-d,albedo);
   if(!depth&&(opts()&1048576)&&(opts()&16384))c+=environment(p,n,face,-d,albedo);
+#ifdef SINGLE172
+  if(sunRGB.w>0 && vis>0 && light>0){
+   float3 axis=normalize(sunDir.xyz);
+   float disc=min(.25,.07257*sqrt(max(0,sunRGB.r)/1418.));
+   float width=max(.011,albedo.r*albedo.r);
+   float3 response=brdf(albedo,n,-d,l);
+   // Only narrow highlights near the reflected solar disc need integration.
+   float3 separation=reflect(d,n)-axis;
+   if((mode&512) && (albedo.rid||distance(p,o)<4) && disc>.1*width &&
+      dot(separation,separation)<(disc+6*width)*(disc+6*width))
+    response=sunDisc175(albedo,n,-d,face,axis,sunX,disc);
+   c+=vis*response*sunRGB.rgb*sunRGB.w;
+  }
+#else
   if(light>0)c+=vis*brdf(albedo,n,-d,l)*sunRGB.rgb*sunRGB.w;
+#endif
 #ifdef SINGLE172
   if(depth){
    float3 bounce172=access*lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth,rng,flags);

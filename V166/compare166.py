@@ -22,6 +22,11 @@ def compare():
     assert history.update('P',.00031,100)==.004
     assert .004<history.update('P',.02,101)<=.00485
     assert history.update('S',.003,250)==.003
+    history.update('S',.003,250)
+    high=history.update('S',.02,250)
+    assert .85<=1+history.specDelta<1 and .003<=high*(1+history.specDelta)<high
+    history.update('S',.003,10)
+    assert history.specDelta==0
     for fov in (.595,.45,.75):
         cam=np.array([0]*4+[0,fov,0],'<f4')
         packets=[]
@@ -35,6 +40,20 @@ def compare():
             print(fov,note,round(statistics.median(times),2),'ms')
             length=struct.unpack_from('<I',mem,l.OUTPUT)[0]
             packets.append(mem[l.OUTPUT+4:l.OUTPUT+4+length])
+        extra=struct.unpack_from('<I',packets[2],8)[0]
+        if extra:
+            assert extra==len(packets[0])
+            header=np.frombuffer(packets[2],'<u4',1152,56608).reshape(576,2)
+            ids=np.frombuffer(packets[2],'<u4',int(header[-1].sum()),61216)
+            lamps=np.frombuffer(packets[2],'<f4',(extra-61216-ids.nbytes)//4,61216+ids.nbytes).reshape(-1,12)
+            near=np.frombuffer(packets[2],'<u4',1152,extra).reshape(576,2)
+            kept=np.frombuffer(packets[2],'<u4',offset=extra+4608)
+            for (a,b),(c,d) in zip(header,near):
+                row=ids[a:a+b]
+                assert np.array_equal(row[lamps[row,2]-lamps[row,3]<=10.125],kept[c:c+d])
+            print('near IDs',len(kept),'of',len(ids))
+            packets[2]=packets[2][:extra]
+            struct.pack_into('<I',packets[2],8,0)
         print('different bytes',sum(not a==b==c for a,b,c in zip(*packets)))
         assert packets[0]==packets[1]==packets[2]
 

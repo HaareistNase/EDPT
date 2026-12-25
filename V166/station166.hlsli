@@ -10,18 +10,19 @@ bool clear166(float3 p,float eps,float3 d,float reach){
  if(reach<=eps)return false;
  return shadow168(eye166()+ship166(p),ship166(d),eps,reach)>.5;
 }
-float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V){
+float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V,float specScale=1,float angularVariance=0){
  float3 h=normalize(L+V);
  float nv=saturate(dot(N,V)),nl=saturate(dot(N,L)),nh=saturate(dot(N,h));
  float r=max(.06,m.r),a2=r*r*r*r;
- float den=nh*nh*(a2-1)+1;
+ float distributionA2=min(1.,a2+angularVariance);
+ float den=nh*nh*(distributionA2-1)+1;
  float3 F=m.f0;
  F=lerp(F,1,pow(1-saturate(dot(V,h)),5));
  // Correlated Smith visibility and rough diffuse retroreflection.
  float visibility=.5/max(.00001,nl*sqrt(a2+(1-a2)*nv*nv)+nv*sqrt(a2+(1-a2)*nl*nl));
  float lh=saturate(dot(L,h)),edge=2*r*lh*lh-.5;
  float diffuse=(1+edge*pow(1-nv,5))*(1+edge*pow(1-nl,5));
- return nl*(m.diffuse*(1-F)*diffuse+F*a2*visibility/max(1e-9,den*den));
+ return nl*(m.diffuse*(1-F)*diffuse+specScale*F*distributionA2*visibility/max(1e-9,den*den));
 }
 float3 cell166(int2 xy,uint layer,float3 n){
  uint index=layer*576+clamp(xy.y,0,17)*32+clamp(xy.x,0,31);
@@ -46,6 +47,14 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
  if(span.y==0)return 0;
  uint ids=header+576*8;
  uint data=ids+4*(surface16.Load(header+575*8)+surface16.Load(header+575*8+4));
+#ifdef SINGLE172
+ uint nearOffset=surface16.Load(emitter166+8);
+ if(p.z<=10 && nearOffset){
+  uint nearHeader=emitter166+nearOffset;
+  span=surface16.Load2(nearHeader+tile*8);
+  ids=nearHeader+576*8;
+ }
+#endif
  float3 sum=0;
  [loop] for(uint j=0;j<span.y;j++){
   uint a=data+48*surface16.Load(ids+4*(span.x+j));
@@ -66,7 +75,11 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
   float3 raydir=delta-n*eps;
   float reach=length(raydir)-eps;
   if(reach<=eps)continue;
-  if(clear166(p+n*eps,eps,normalize(raydir),reach))sum+=flux*lit166(m,p,n,L,V);
+  float specScale=1;
+#ifdef SINGLE172
+  if(cone.w>0 && p.z<=10)specScale+=asfloat(surface16.Load(emitter166+12));
+#endif
+  if(clear166(p+n*eps,eps,normalize(raydir),reach))sum+=flux*lit166(m,p,n,L,V,specScale);
  }
  return sum;
 }
@@ -90,8 +103,19 @@ float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps){
   float3 end=delta+p-begin;
   float reach=length(end)-max(eps,z*.001);
   if(reach<=eps)continue;
-  if(clear166(begin,eps,normalize(end),reach))
-    sum+=min(power,unpack165(surface16.Load(addr16(source)+16)))*lit166(m,p,n,l,V);
+  if(clear166(begin,eps,normalize(end),reach)){
+    float3 peak=unpack165(surface16.Load(addr16(source)+16));
+    float variance=0;
+#ifdef SINGLE172
+    // Approximate a projected emitter footprint from flux / source radiance.
+    // Conservative half-vector variance for thin lights, only on near hits.
+    if(p.z<=10){
+      float3 w=float3(.2126,.7152,.0722);
+      variance=min(.0001,.0625*dot(min(power,peak),w)/max(1e-6,dot(peak,w)));
+    }
+#endif
+    sum+=min(power,peak)*lit166(m,p,n,l,V,1,variance);
+  }
  }
  return sum;
 }

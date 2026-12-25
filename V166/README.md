@@ -1,4 +1,14 @@
-# EDPT V174 - Sternreflexionen im freien All
+# EDPT V175 - RR-1x und Glanzlichter
+
+V172-DLL behalten. Alten Worker beenden, V175/RR-1x.cmd starten und wie gewohnt F10 und F11 verwenden. Zurueck mit dem V174-Worker. Logdatei Live175.log. Shader, predict166.dll und Python-Dateien gemeinsam wechseln.
+
+Die native Lichtvorbereitung reduziert temporaere Kopien. Eine zweite Kachelliste spart entfernte Lichttests bei nahen Treffern. Der Volumenpass nutzt die volle Liste. RR-1x reicht das Gitter ohne CPU-Zwischenwartezeit auf derselben GPU-Queue ein und verwendet statische Indizes erneut.
+
+RR-1x integriert den Sonnenglanz im Nahbereich an 12 Stellen der Sonnenscheibe. Die Sichtbarkeit bleibt stochastisch. Schwankende Spot-Kalibrierung wird nur im nahen Glanzanteil um maximal 15 Prozent korrigiert. Bei Emissionsgruppen schaetzt der Shader aus Lichtleistung und Quellhelligkeit eine begrenzte Winkelvarianz fuer die GGX-Verteilung. Schmale Reflexe koennen breiter werden. Aufloesung, Strahlzahl und HUD bleiben unveraendert.
+
+V174 live im Median bei RR-1x mit 52 Hangar- und 44 Stationsintervallen jeweils 57,15 und 33,05 ms Worker. Im Hangar-Replay sank die Lichtvorbereitung von 11,92 auf 6,31 ms. Der finale V175-Lauf brauchte 50,79 ms Worker unter wechselnder GPU-Last. Das ist keine Live-Prognose. Paket und D3D11-Tests separat pruefen. Die 16 Replay-Bilder sind nach der Glanzanpassung nicht mehr bitgleich mit V174. Live offen bleiben die Reflexe auf den Rippen rechts oberhalb von GO TO HANGAR in Gens Depot bei Stillstand und langsamer Drehung sowie die Bildzeiten im gleichen Blickwinkel. Zielwert 8 ms noch offen.
+
+## Archiv V174 - Sternreflexionen im freien All
 
 V172-DLL weiterverwenden. Vorherigen Worker beenden und RR-1x.cmd aus V174 starten. Rückwechsel durch Start des V173-Workers. Im Log bezeichnet „station space / live“ das gemeinsame Außenprofil mit aktivem Weltraumlicht.
 

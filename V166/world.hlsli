@@ -16,6 +16,16 @@ void build16(uint2 px){
  uint i=px.y*W16+px.x;
  float z=depth16(i);
  float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
+ // The topology never changes. Initialize the index region once per grid allocation.
+ if(mode&2048){
+ uint base=i*4,offset=W16*H16*48+i*24;
+ pixels.Store3(offset,base+uint3(0,1,2));
+ pixels.Store3(offset+12,base+uint3(1,3,2));
+ }
+ if(z==0){
+  [unroll]for(uint k=0;k<4;k++)pixels.Store3(i*48+k*12,asuint(eye));
+  return;
+ }
  [unroll]for(uint k=0;k<4;k++){
   int2 corner=int2(px)+int2(k&1,k>>1);
   float sum=0,count=0;
@@ -28,9 +38,7 @@ void build16(uint2 px){
   float3 pos=eye+sum/max(1,count)*(farH.xyz+ax.xyz*ndc.x+ay.xyz*ndc.y);
   pixels.Store3(i*48+k*12,asuint(pos));
  }
- uint base=i*4,offset=W16*H16*48+i*24;
- pixels.Store3(offset,base+uint3(0,1,2));
- pixels.Store3(offset+12,base+uint3(1,3,2));
+
 }
 float3 unpack165(uint v){
  return float3(v&511,(v>>9)&511,(v>>18)&511)*exp2(float(v>>27)-24.);
