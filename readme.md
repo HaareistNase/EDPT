@@ -1,6 +1,14 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V179 - Lichtlisten der Hauptansicht
+## V180 - RR-1x mit tiefenabhaengigen Lichtlisten
+
+Von V179 aus nur den Worker beenden und V180/RR-1x.cmd starten. Die DLL im Spiel bleibt gleich. Live180.log enthaelt die Zeiten und die Zahl verworfener Nebenansichten. Die ausfuehrlichen Lichtaufnahmen und GPU-Auslesungen von V178 sind im normalen Betrieb abgeschaltet. V179 bleibt fuer Diagnosen verfuegbar. Fuer den Rueckweg wieder den V179-Worker starten.
+
+Hauptansicht und Nebenansichten bleiben getrennt. Die CPU verarbeitet 16 Lampenkandidaten gleichzeitig, fasst aufeinanderfolgende Punktlichtgruppen mit identischen Kameradaten zusammen und berechnet die Listen parallel zur Kalibrierung. Neun Tiefenbereiche je Kachel schliessen Lampen ausserhalb der Reichweite aus. Die Reihenfolge bleibt gleich. Bei Platzmangel und fuer die Atmosphaere gilt die volle Liste. predict166.dll, single172.bin und lights166.py nur gemeinsam wechseln. Die CPU liest die GPU-Diagnose nicht mehr zurueck. Das Entfernen der Messwerte im Shader selbst wurde wegen abweichender Vergleichsbilder verworfen.
+
+V179 live im Hangar bei RR-1x mit 37 aktiven Intervallen und 42,2 ms Worker im Median, davon 27,33 ms DXR. Der letzte direkte Replay-Vergleich bei paralleler GPU-Last ergab 105,59 ms gegen 101,78 ms Worker. Diese Werte sind keine Live-Prognose. Die 16 4K-Pruefsummen waren identisch. compare166.py prueft die neun Bereiche und die unveraenderten Ausgangsdaten. Das Ziel von 8 ms bleibt offen.
+
+## Archiv V179 - Lichtlisten der Hauptansicht
 
 Von V178 aus nur den Worker beenden und V179/RayReconstruction.cmd (vier Durchgaenge) oder V179/RR-1x.cmd starten. Spiel-DLL unveraendert. Live179.log zaehlt Lichtbatches der Hauptansicht und verworfene Nebenansichten. Die Diagnoseformate und Dateinamen Licht178.bin, Licht178.csv und GPU178.csv bleiben im jeweiligen Versionsordner erhalten.
 

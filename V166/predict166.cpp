@@ -1,6 +1,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
+#include <intrin.h>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
@@ -201,10 +203,22 @@ extern "C" __declspec(dllexport) void hud173(const uint32_t* raw,const float* lu
 // Keep the original lamp order, including the offset of every volume sample.
 extern "C" __declspec(dllexport) int tiles175(int n,const uint8_t* h,const uint8_t* v,
  int* offsets,int* ids){
+ // The two numpy bool planes are contiguous bytes. Test 16 candidate
+ // lights per instruction and enumerate set bits in original order.
  int used=0;
  for(int y=0;y<18;y++)for(int x=0;x<32;x++){
   offsets[y*32+x]=used;
-  for(int j=0;j<n;j++)if(h[x*n+j]&&v[y*n+j])ids[used++]=j;
+  int j=0;
+  for(;j+16<=n;j+=16){
+   __m128i a=_mm_loadu_si128((const __m128i*)(h+x*n+j));
+   __m128i b=_mm_loadu_si128((const __m128i*)(v+y*n+j));
+   unsigned mask=0xffffu ^ unsigned(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(a,b),_mm_setzero_si128())));
+   while(mask){
+    unsigned long bit;_BitScanForward(&bit,mask);
+    ids[used++]=j+bit;mask&=mask-1;
+   }
+  }
+  for(;j<n;j++)if(h[x*n+j]&&v[y*n+j])ids[used++]=j;
  }
  offsets[576]=used;return used;
 }
@@ -234,19 +248,39 @@ extern "C" __declspec(dllexport) void subtract175(const double* predicted,const 
  for(int i=0;i<57600*3;i++)energy[i]=std::max(0.,energy[i]-predicted[i]*factor*base[i]);
 }
 
-// Keep a second index for nearby shading points only. Original IDs, addresses
-// and order are retained for volumetric sampling and all distant hits.
-extern "C" __declspec(dllexport) int near175(const int* header,const int* ids,
- const float* lamps,int* compact,int* output){
+// Disjoint depth intervals, conservative sphere overlap. Keep the original
+// light indices and accumulation order. Out-of-budget packets use full lists.
+extern "C" __declspec(dllexport) int slices180(const int* header,const int* ids,
+ const float* lamps,int* compact,int* output,int capacity){
+ constexpr float edges[]={2,5,10,20,40,80,160,320};
  int n=0;
+ const int total=header[1150]+header[1151];
+ if(!total)return -1;
+ struct Range{int first,end;};
+ std::vector<Range> ranges(1+*std::max_element(ids,ids+total));
+ for(size_t id=0;id<ranges.size();id++){
+  const float* l=lamps+12*id;
+  float low=l[2]-l[3]-.125f, high=l[2]+l[3]+.125f;
+  int first=0;while(first<8 && low>edges[first])++first;
+  int end=first+1;while(end<9 && high>=edges[end-1])++end;
+  ranges[id]={first,end};
+ }
  for(int k=0;k<576;k++){
-  int start=n;
-  for(int j=0;j<header[k*2+1];j++){
-   int id=ids[header[k*2]+j];
-   const float* l=lamps+12*id;
-   if(l[2]-l[3]<=10.125f)output[n++]=id;
+  int counts[9]={},cursor[9];
+  int base=header[k*2],end=base+header[k*2+1];
+  for(int pass=0;pass<2;pass++){
+   for(int j=base;j<end;j++){
+    int id=ids[j];Range range=ranges[id];
+    for(int z=range.first;z<range.end;z++){
+     if(pass)output[cursor[z]++]=id;else ++counts[z];
+    }
+   }
+   if(!pass)for(int z=0;z<9;z++){
+    int off=2*(576*z+k);
+    compact[off]=cursor[z]=n;compact[off+1]=counts[z];
+    n+=counts[z];if(n>capacity)return -1;
+   }
   }
-  compact[2*k]=start;compact[2*k+1]=n-start;
  }
  return n;
 }

@@ -57,11 +57,13 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
  uint ids=header+576*8;
  uint data=ids+4*(surface16.Load(header+575*8)+surface16.Load(header+575*8+4));
 #ifdef SINGLE172
- uint nearOffset=surface16.Load(emitter166+8);
- if(p.z<=10 && nearOffset){
-  uint nearHeader=emitter166+nearOffset;
-  span=surface16.Load2(nearHeader+tile*8);
-  ids=nearHeader+576*8;
+ uint offset180=surface16.Load(emitter166+8);
+ if(offset180){
+  uint slice=uint(p.z>2)+uint(p.z>5)+uint(p.z>10)+uint(p.z>20)
+            +uint(p.z>40)+uint(p.z>80)+uint(p.z>160)+uint(p.z>320);
+  uint table180=emitter166+offset180;
+  span=surface16.Load2(table180+(576*slice+tile)*8);
+  ids=table180+9*576*8;
  }
 #endif
  float3 sum=0;

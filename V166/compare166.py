@@ -53,12 +53,15 @@ def compare():
             header=np.frombuffer(packets[2],'<u4',1152,56608).reshape(576,2)
             ids=np.frombuffer(packets[2],'<u4',int(header[-1].sum()),61216)
             lamps=np.frombuffer(packets[2],'<f4',(extra-61216-ids.nbytes)//4,61216+ids.nbytes).reshape(-1,12)
-            near=np.frombuffer(packets[2],'<u4',1152,extra).reshape(576,2)
-            kept=np.frombuffer(packets[2],'<u4',offset=extra+4608)
-            for (a,b),(c,d) in zip(header,near):
-                row=ids[a:a+b]
-                assert np.array_equal(row[lamps[row,2]-lamps[row,3]<=10.125],kept[c:c+d])
-            print('near IDs',len(kept),'of',len(ids))
+            slices=np.frombuffer(packets[2],'<u4',9*1152,extra).reshape(9,576,2)
+            kept=np.frombuffer(packets[2],'<u4',offset=extra+9*4608)
+            edges=[-np.inf,2,5,10,20,40,80,160,320,np.inf]
+            for z,layer in enumerate(slices):
+                for (a,b),(c,d) in zip(header,layer):
+                    row=ids[a:a+b]
+                    hit=(lamps[row,2]-lamps[row,3]-.125<=edges[z+1])&(lamps[row,2]+lamps[row,3]+.125>=edges[z])
+                    assert np.array_equal(row[hit],kept[c:c+d])
+            print('IDs per depth slice',slices[:,:,1].sum(axis=1),'of',len(ids))
             packets[2]=packets[2][:extra]
             struct.pack_into('<I',packets[2],8,0)
         print('different bytes',sum(not a==b==c for a,b,c in zip(*packets)))

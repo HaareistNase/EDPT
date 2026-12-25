@@ -51,19 +51,19 @@ def pack175(points,spots,lists,cones):
     _native.merge175(len(points),*pointers175(*lists,*cones,header,ids))
     return header.tobytes()+ids.tobytes()+points.tobytes()+spots.tobytes()
 
-def near175(packet,packed):
+def slices180(packed):
     # Header offset in bytes relative to the emitter table. Zero means full list.
     header=np.frombuffer(packed,'i4',1152)
     count=int(header[-2])+int(header[-1])
     ids=np.frombuffer(packed,'i4',count,4608)
     lamps=np.frombuffer(packed,'f4',offset=4608+4*count)
-    compact=np.empty_like(header)
-    output=np.empty_like(ids)
-    n=_native.near175(*pointers175(header,ids,lamps,compact,output))
-    if n<count and len(packet)+4608+4*n<=8388608:
-        struct.pack_into('<I',packet,8,len(packet))
-        packet.extend(compact.tobytes())
-        packet.extend(output[:n].tobytes())
+    compact=np.empty(9*1152,"i4")
+    capacity=min(count*9,(8388608-56608-len(packed)-compact.nbytes)//4)
+    if capacity<=0:return
+    output=np.empty(capacity,"i4")
+    n=_native.slices180(*pointers175(header,ids,lamps,compact,output),ctypes.c_int(capacity))
+    if n>=0:
+        return compact.tobytes()+output[:n].tobytes()
 
 def pack(lights,lists):
     header=np.zeros((576,2),'<u4')
@@ -164,6 +164,7 @@ def direction(bits):
 def decode(raw,views=None):
     pos=0
     records=[]
+    batches=[]
     while pos+232<=len(raw):
         size,count=struct.unpack_from('<II',raw,pos)
         if size not in (32,48,112) or count>16384 or pos+232+size*count>len(raw):break
@@ -176,6 +177,14 @@ def decode(raw,views=None):
         main=b[1,0]==3840 and b[1,1]==2160
         if views is not None:views[0 if main else 1]+=1
         if not main:continue
+        # Coalesce consecutive point draws only when all camera bytes match.
+        # A malformed spot axis must still reject only its own batch.
+        if size==32 and batches and batches[-1][0]==32 and b.tobytes()==batches[-1][1].tobytes():
+            batches[-1][2].append(v)
+        else:batches.append((size,b,[v]))
+    for size,b,parts in batches:
+        v=parts[0] if len(parts)==1 else np.concatenate(parts)
+        count=len(v)
         r=b[2:5,:3]
         if not np.allclose(r@r.T,np.eye(3),atol=.001) or not np.isclose(b[12,3],.025):continue
         point=size==32
@@ -366,6 +375,7 @@ def prepare(mem,cam,fixture=None,history=None):
         native=history is not None and _predict is not None
         jobs.append(_pool169.submit(sectors173 if native else emitters,surface,fov))
         jobs.append(_pool169.submit(spill,mem,surface,fov,native))
+        if native:jobs.append(_pool169.submit(samples173,surface,fov))
         _gain178.clear()
         views=[0,0]
         data=decode(raw,views)
@@ -383,7 +393,7 @@ def prepare(mem,cam,fixture=None,history=None):
 def _assemble(mem,surface,points,spots,fov,jobs,history):
     native=history is not None and _predict is not None
     if native:
-        geometry,dirs,base,e,d=samples173(surface,fov)
+        geometry,dirs,base,e,d=jobs[2].result()
         table=np.zeros((1152,3,4),'<f4')
     else:
         a=surface[4::8,4::8].copy()
@@ -420,7 +430,13 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
             return (table * 0.5).tobytes()
 
     # Predictions are independent. Exposure fitting must stay in source order.
-    lists,cones=jobs[2].result(),jobs[3].result()
+    lists,cones=jobs[-2].result(),jobs[-1].result()
+    if native:
+        # Snapshot positions before exposure fitting modifies RGB. Build only
+        # indices concurrently; attach the calibrated records after both fits.
+        unscaled=pack175(points,spots,lists,cones)
+        indexJob=_pool169.submit(slices180,unscaled)
+        jobs.append(indexJob)
     if not native:geometry=geometry170(fov,d,normals)
     pending=[]
     for lights,groups in [(points,lists),(spots,cones)]:
@@ -435,10 +451,16 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(jobs[0].result())
     struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
-    packed=pack175(points,spots,lists,cones) if native else pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
+    if native:
+        prefix=len(unscaled)-points.nbytes-spots.nbytes
+        packed=unscaled[:prefix]+points.tobytes()+spots.tobytes()
+    else:packed=pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
     packet=sources+hud+fitted+packed
     if native:
-        near175(packet,packed)
+        extra=indexJob.result()
+        if extra:
+            struct.pack_into('<I',packet,8,len(packet))
+            packet.extend(extra)
         if len(spots):struct.pack_into('<f',packet,12,history.specDelta)
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
