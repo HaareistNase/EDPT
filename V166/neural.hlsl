@@ -446,6 +446,21 @@ void half4store(uint off,float4 val){
  uint4 q=f32tof16(clamp(val,-65000,65000));pixels.Store2(off,q.xz|(q.yw<<16));
 }
 
+// The camera HDR plane includes world labels but no separate UI alpha.
+// Accept thin amber strokes, rejecting broad lit surfaces and yellow signs.
+float amber185(int2 xy){
+ xy=clamp(xy,0,int2(2559,1439));
+ float3 h=unpack165(surface16.Load(24*A+4*(xy.y*2560+xy.x)));
+ return max(0,min(h.r-h.g,4*(h.g-h.b)));
+}
+bool stroke185(uint index){
+ int2 xy=int2(index%2560,index/2560);
+ float3 h=unpack165(surface16.Load(24*A+4*index));
+ if(h.r<.32 || h.g<.095*h.r || h.g>.61*h.r || h.b>.44*h.g)return false;
+ float threshold=.68*min(h.r-h.g,4*(h.g-h.b));
+ return max(amber185(xy-int2(3,0)),amber185(xy+int2(3,0)))<threshold ||
+        max(amber185(xy-int2(0,3)),amber185(xy+int2(0,3)))<threshold;
+}
 [numthreads(8,8,1)]
 void main(uint3 k:SV_DispatchThreadID){
 
@@ -484,6 +499,12 @@ void main(uint3 k:SV_DispatchThreadID){
 #ifdef SINGLE172
   }
 #endif
+  // [60*A,64*A) is outside the RR guides, output and telemetry.
+  // Replace all RGB channels after reconstruction, independent of scene light.
+  if(mode&256){
+   uint2 uv185=(k.xy*2+1)/3;
+   if(pixels.Load(60*A+4*(uv185.y*2560+uv185.x)))c=float3(5.5,.98,.002);
+  }
   uint3 rgb=round(255*sqrt(saturate(c/(1+c))));
   pixels.Store(i*4,rgb.x|(rgb.y<<8)|(rgb.z<<16)|(label<<24));return;
  }
@@ -635,7 +656,10 @@ void main(uint3 k:SV_DispatchThreadID){
  // The pre-HUD radiance plane also contains additive world labels on
  // non-empty depth. Recover bright amber/yellow emission on distant hits
  // only. Never feed these camera-facing annotations into indirect rays.
- if(hit && (mode&256) && z>10 && !albedo.rid){
+ bool marker185=false;
+ if((mode&256) && (!hit || (z>10 && !albedo.rid)))marker185=stroke185(index);
+ if(mode&256)pixels.Store(60*A+4*index,marker185?1u:0u);
+ if(hit && (mode&256) && z>10 && !albedo.rid && !marker185){
   float3 hdr=unpack165(surface16.Load(2560*1440*24+index*4));
   float warm=smoothstep(.12,.28,hdr.g/max(.0001,hdr.r))*
              smoothstep(.5,.85,hdr.r/max(.0001,hdr.g))*

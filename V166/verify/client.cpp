@@ -32,6 +32,12 @@ int main(){
   if(!n){
    auto f=fopen("surface.bin","rb");if(!f||fread(c.data->surface,1,sizeof(c.data->surface),f)!=sizeof(c.data->surface))return 7;
    fclose(f);
+   if(getenv("EDPT_MARKER185")){
+    // Two source intensities over distant geometry must resolve identically.
+    unsigned* hdr=reinterpret_cast<unsigned*>(c.data->surface)+2560*1440*6;
+    for(int y=330;y<360;y++)for(int x=1200;x<1202;x++)
+     hdr[y*2560+x]=((y<345?16u:18u)<<27)|(64u<<9)|256u;
+   }
    HRESULT hr=sync100::openGrid(d1,c.data,&tex);
    printf("GPU share %08x\n",hr);if(FAILED(hr))return 12;
    D3D11_TEXTURE2D_DESC desc164{};tex->GetDesc(&desc164);
@@ -77,6 +83,14 @@ int main(){
    for(int y=0;y<2160;++y)memcpy(check.data()+y*15360,(BYTE*)view.pData+y*view.RowPitch,15360);
    dc->Unmap(stage.Get(),0);
    if(n%3){
+    if(getenv("EDPT_MARKER185")){
+     for(int y:{504,528}){
+      auto px=check.data()+4*(y*3840+1800);
+      if(px[0]!=235 || px[1]!=179 || px[2]!=11){
+       fprintf(stderr,"marker frame %d y %d RGB %u %u %u\n",n,y,px[0],px[1],px[2]);return 32;
+      }
+     }
+    }
     BYTE hash[32];
     if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,check.data(),sync100::imageBytes,hash,32))return 28;
     printf("FrameSHA ");for(BYTE b:hash)printf("%02x",b);puts("");

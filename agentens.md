@@ -2,7 +2,17 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## V184 - Pfadtiefe, Sichtbarkeit und Lichtproben
+## V185 - Deckender Zielmarker
+
+Bisherigen Worker beenden und V185/RR-1x.cmd starten. Vier Bounces, 2560 x 1440 intern, 3840 x 2160 Ausgabe. Keine neue Spiel-DLL. Rueckweg ueber V184/RR-1x.cmd.
+
+V184 mischte die HDR-Farbe vor RR abhaengig vom Hintergrund ein. V185 erkennt schmale orange Linien im HDR-Puffer auf dem Himmel oder entfernten Gittertreffern. Ein Bit pro Sample in einem uint bei [60*A,64*A) markiert erkannte Striche. Die 4K-Ausgabe ersetzt dort nach RR alle drei Farbkanaele. Es gibt keinen eigenen Alpha-Kanal fuer Zielmarker. Schwache Teile koennen fehlen und schmale orange Leuchten koennen miterfasst werden. Die gelben Stationszeichen behalten den V184-Pfad.
+
+Nach check.cmd mit EDPT_MARKER185=1 und EDPT_WORLD_PASSES=1 den Hangarreplay ueber sync.py --test --scene hangar ausfuehren. Der Testclient prueft zwei Helligkeiten einer synthetischen Linie auf RGB 235/179/11 nach dem GPU-Rueckweg. 16 Weltframes bestanden mit der Lampenaufzeichnung 0/1 aus V179. Der echte Zielring bleibt live zu pruefen.
+
+Live184.log enthaelt 116 aktive Intervalle mit zwei Bounces. Median Worker im All 32,6 ms, in Stationsnaehe 38,25 ms, angedockt 40,8 ms. Kein direkter Vergleich mit vier Bounces in diesem Log.
+
+## Archiv V184 - Pfadtiefe, Sichtbarkeit und Lichtproben
 
 Worker beenden und V184/RR-1x-2B.cmd fuer maximal zwei Bounces starten. RR-1x.cmd behaelt vier. Keine neue Spiel-DLL. Live184.log trennt Samples und Bounces. Rueckweg ueber V183/RR-1x.cmd.
 
