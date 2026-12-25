@@ -32,7 +32,7 @@ int main(int argc,char**argv){
  string tag="Geometry.V1"; UINT mode=2;
  vector<ID3D12Resource*> owned;
  ID3D12Debug* dbg=nullptr;
- if(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg))))dbg->EnableDebugLayer();
+ if(getenv("EDPT_DEBUG199") && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg))))dbg->EnableDebugLayer();
  IDXGIFactory4*f;OK(CreateDXGIFactory1(IID_PPV_ARGS(&f)));
  IDXGIAdapter1*a;OK(f->EnumAdapters1(0,&a));
  DXGI_ADAPTER_DESC1 desc;a->GetDesc1(&desc);
@@ -51,17 +51,44 @@ int main(int argc,char**argv){
  ID3D12CommandAllocator*alloc;OK(d->CreateCommandAllocator(qd.Type,IID_PPV_ARGS(&alloc)));
  ID3D12GraphicsCommandList4*l;OK(d->CreateCommandList(0,qd.Type,alloc,nullptr,IID_PPV_ARGS(&l)));
  ID3D12Fence*fence;OK(d->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)));
- D3D12_ROOT_PARAMETER params[6]{};
+ D3D12_ROOT_PARAMETER params[7]{};
  for(int i=0;i<4;i++){params[i].ParameterType=i==3?D3D12_ROOT_PARAMETER_TYPE_UAV:D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i%3;}
  params[4].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[4].Constants={0,0,52};
  params[5].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[5].Descriptor.ShaderRegister=3;
- D3D12_ROOT_SIGNATURE_DESC rd={6,params};
+ params[6]=params[5];params[6].Descriptor.ShaderRegister=4;
+ D3D12_ROOT_SIGNATURE_DESC rd={7,params};
  ID3DBlob*blob;OK(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr));
  ID3D12RootSignature*root;OK(d->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)));
  const char* rr172=getenv("EDPT_WORLD_PASSES");
  ifstream sh(rr172 && !strcmp(rr172,"1")?(getenv("EDPT_SHARED182")?"shared182.bin":"single172.bin"):EDPT_SHADER,ios::binary);vector<char> code((istreambuf_iterator<char>(sh)),{});
  D3D12_COMPUTE_PIPELINE_STATE_DESC pd={root,{code.data(),code.size()}};
  ID3D12PipelineState*pso;OK(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pso)));
+ ID3D12PipelineState* variants202[7]={pso};
+ const bool run202=getenv("EDPT_PROFILE202") && rr172 && !strcmp(rr172,"1") && !getenv("EDPT_SHARED182");
+ UINT frames203[3]={},rounds203[3]={},last203=3,stable203=0;
+ ofstream reports203[3];
+ if(run202){
+  for(int i=1;i<=6;++i){
+   char name[64];sprintf_s(name,"omit202_%d.bin",i);
+   ifstream f(name,ios::binary);vector<char> shader((istreambuf_iterator<char>(f)),{});
+   auto desc=pd;desc.CS={shader.data(),shader.size()};
+   OK(d->CreateComputePipelineState(&desc,IID_PPV_ARGS(&variants202[i])));
+  }
+  const char* names203[]={"Weltraum","Station","Hangar"};
+  for(int i=0;i<3;i++){
+   char name[96];sprintf_s(name,"%s203-%s.csv",getenv("EDPT_FAST202")?"Replay":"Effekte",names203[i]);
+   reports203[i].open(name);
+   if(!reports203[i])return 11;
+   reports203[i]<<"round,frame,cells,full,mediumOff,aoOff,shadowOff,diffuseOff,reflectionOff,pathOff"<<endl;
+  }
+ }
+ ID3D12PipelineState* light199=nullptr;
+ if(getenv("EDPT_GPU199")){
+  ifstream f("lighting199.bin",ios::binary);
+  vector<char> shader((istreambuf_iterator<char>(f)),{});
+  auto ld=pd;ld.CS={shader.data(),shader.size()};
+  OK(d->CreateComputePipelineState(&ld,IID_PPV_ARGS(&light199)));
+ }
  ifstream counter("count167.bin",ios::binary);
  vector<char> countCode((istreambuf_iterator<char>(counter)),{});
  pd.CS={countCode.data(),countCode.size()};
@@ -102,12 +129,12 @@ int main(int argc,char**argv){
  constexpr UINT bridgeOffset=0;
  fprintf(stderr,"V96 DXR ready\n");
  auto out=buffer("display+linear-history",N*100+(bridgeOffset?O*4:0),def,ua);
- D3D12_QUERY_HEAP_DESC queryDesc={D3D12_QUERY_HEAP_TYPE_TIMESTAMP,12,0};
+ D3D12_QUERY_HEAP_DESC queryDesc={D3D12_QUERY_HEAP_TYPE_TIMESTAMP,24,0};
  ID3D12QueryHeap* ticks;OK(d->CreateQueryHeap(&queryDesc,IID_PPV_ARGS(&ticks)));
  U freq;OK(q->GetTimestampFrequency(&freq));
  constexpr UINT raw165=2560*1440*8;
  auto inspect165=getenv("EDPT_REPLAY_HDR")?buffer("pre RR",raw165,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST):nullptr;
- auto read=buffer("read",N*4+96,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+ auto read=buffer("read",N*4+192,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
  fprintf(stderr,"\nDEFAULT/UPLOAD/READBACK=%llu/%llu/%llu\n",totals[1],totals[2],totals[3]);
 
  auto event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -147,7 +174,9 @@ int main(int argc,char**argv){
  UINT samples=0,sequence=0; float previous[28]{};
  Bridge73 bridge; UINT outputMode=0;
  ID3D12Resource* link164=nullptr;HANDLE share164=nullptr;
- bool live173=false;
+ bool live173=false,prior199=false;
+ const bool ris199=!getenv("EDPT_EXACT199");
+ static_assert(180ull*2560*1440<100ull*N);
  constexpr UINT diagBytes178=320*180*36,diagOff178=96*2560*1440;
  static_assert(82*2560*1440<=diagOff178 && diagOff178+diagBytes178<=100*N);
  static_assert(8192+diagBytes178<N*4 && groups167*4<=8192);
@@ -164,21 +193,21 @@ int main(int argc,char**argv){
   if(count && pendingGrid175 && waitGrid175())return 2;
   if(count==0xfffffffcu){
    UINT test;if(fread(&test,4,1,stdin)!=1||mapped103||outputMode)return 4;
-   auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test167.Buffer)":LR"(Local\EDPT167.Buffer)");
+   auto handle=OpenFileMappingW(FILE_MAP_WRITE,FALSE,test?LR"(Local\Test203.Buffer)":LR"(Local\EDPT203.Buffer)");
    if(!handle)return 4;
    mapped103=(unsigned char*)MapViewOfFile(handle,FILE_MAP_WRITE,0,0,796+64+bytes16+8+2097152+4+8388608);
    CloseHandle(handle);
    if(!mapped103)return 4;
    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
    D3D12_RESOURCE_DESC tex{};tex.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-   tex.Width=15360;tex.Height=1680;tex.DepthOrArraySize=tex.MipLevels=tex.SampleDesc.Count=1;
-   tex.Format=DXGI_FORMAT_R8G8B8A8_UNORM;tex.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+   tex.Width=15360;tex.Height=3780;tex.DepthOrArraySize=tex.MipLevels=tex.SampleDesc.Count=1;
+   tex.Format=DXGI_FORMAT_R8G8B8A8_UINT;tex.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS|D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
    if(SUCCEEDED(d->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&tex,D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(&link164)))){
     if(FAILED(d->CreateSharedHandle(link164,nullptr,GENERIC_ALL,nullptr,&share164))){
      link164->Release();link164=nullptr;
     }
    }
-   live173=!test;
+   live173=!test || getenv("EDPT_LIVE_TAGS198");
    frame167=reinterpret_cast<Return167*>(mapped103+792);
    if(!bridge.init(d,desc.AdapterLuid,3840,2160,test!=0,frame167))return 4;
    DWORD info164[]={GetCurrentProcessId(),HandleToULong(share164)};
@@ -204,11 +233,11 @@ int main(int argc,char**argv){
    OK(alloc->Reset());OK(l->Reset(alloc,nullptr));
    barrier={};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
    camera.m=0;
-   reset167=tl.Inputs.NumDescs!=34;
+   reset167=tl.Inputs.NumDescs!=sceneCount199;
    l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,10);
 #include "buildgrid.h"
    l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,11);
-   l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,10,2,read,N*4+80);
+   l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,10,6,read,N*4+80);
    prepared167=active16;
    if(active16 && passes171==1){
     // Same direct queue guarantees build -> trace. The light upload is in
@@ -305,25 +334,75 @@ int main(int argc,char**argv){
   unsigned long long req178=0;
   if(active16)memcpy(&req178,mapped103,8);
   prepared167=false;
+  UINT constants199[4]={},scene203=0;
   if(active16){
    if(reset167)camera.pad=0;
    // Geometry submission overlaps Python light fitting. Only upload the
    // finished light packet here, using the same frame and camera.
    auto packet=mapped103+796+64+bytes16+8+2097152;
    UINT size;memcpy(&size,packet,4);if(size<61216||size>8388608)return 7;
+   UINT marker199;memcpy(&marker199,packet+4,4);
+   if(marker199>=0xF2030000 && marker199<=0xF2030002)scene203=marker199-0xF2030000;
+   if(marker199==0xF1990001 || (marker199>=0xF2030000 && marker199<=0xF2030002)){
+    if(!light199 || passes171!=1 || size<61216+691208)return 7;
+    memcpy(constants199+2,packet+4+size-8,8);
+    UINT words203=constants199[2]&0x7fffffffu;
+    if((constants199[2]>262144 && constants199[2]!=(0x80000000u|259200u)) || size<61216+691208+4*words203)return 7;
+    constants199[1]=bytes16+size-691208-4*words203;
+    camera.m|=4194304;
+   }
    void* ptr;OK(surfaceUpload->Map(0,nullptr,&ptr));
    memcpy((BYTE*)ptr+bytes16,packet+4,size);surfaceUpload->Unmap(0,nullptr);
    D3D12_RESOURCE_BARRIER cp{};cp.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
    cp.Transition={surfaceGPU,0,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST};
    l->ResourceBarrier(1,&cp);l->CopyBufferRegion(surfaceGPU,bytes16,surfaceUpload,bytes16,size);
    swap(cp.Transition.StateBefore,cp.Transition.StateAfter);l->ResourceBarrier(1,&cp);
-  }else if(tl.Inputs.NumDescs==34){
+  }else if(tl.Inputs.NumDescs==sceneCount199){
    camera.pad=0;tl.Inputs.NumDescs=33;
    l->BuildRaytracingAccelerationStructure(&tl,0,nullptr);l->ResourceBarrier(1,&barrier);
   }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
+  if(active16 && dense192)camera.m|=262144;
+  if(active16 && adaptive193)camera.m|=524288;
   if(active16 && passes171==1){camera.m|=512;if(getenv("EDPT_TEST176"))camera.m|=4096;}
+  bool di199=ris199 && active16 && passes171==1;
+  if(active16 && !getenv("EDPT_FINE199"))camera.m|=16777216;
+  if(di199 && !getenv("EDPT_NO_BLOCKER203"))camera.m|=134217728;
+  if(di199 && !getenv("EDPT_FULL_LAMPS200"))camera.m|=33554432;
+  static bool prior204=false;
+  bool active204=di199 && constants199[1];
+  if(active204){
+   if(getenv("EDPT_DI204"))camera.m|=0x10000000u;
+   if(getenv("EDPT_BUDGET204"))camera.m|=0x80000000u;
+   if(getenv("EDPT_CB204"))camera.m|=0x20000000u;
+   if(getenv("EDPT_SLICES204"))camera.m|=0x40000000u;
+  }
+  if(di199)camera.m|=1048576|((prior199 && (!active204 || prior204))?2097152:0);
+  prior204=active204;
+  prior199=di199;
+  if(constants199[1]){
+   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0);
+   l->SetPipelineState(light199);l->SetComputeRootSignature(root);
+   l->SetComputeRootShaderResourceView(5,surfaceGPU->GetGPUVirtualAddress());
+   l->SetComputeRootUnorderedAccessView(3,out->GetGPUVirtualAddress());
+   for(UINT stage=0;stage<(camera.m&0x40000000u?7u:6u);++stage){
+    constants199[0]=stage;l->SetComputeRoot32BitConstants(4,4,constants199,0);
+    UINT groups=stage==6?21:stage==0?70:stage==4?1:stage==5?5:((constants199[2]&0x7fffffffu)+255)/256;
+    if(groups)l->Dispatch(groups,1,1);
+    l->ResourceBarrier(1,&barrier);
+   }
+  }
+  bool profile202=false;
+  auto& report202=reports203[scene203];
+  auto& round202=rounds203[scene203];
+  auto& active202=frames203[scene203];
+  if(!active16 || last203!=scene203)stable203=0;
+  last203=scene203;
+  if(run202 && active16 && constants199[1] && round202<14){
+   ++active202;++stable203;
+   profile202=getenv("EDPT_FAST202")?active202>2:(stable203>=24 && (stable203-24)%8==0);
+  }
   UINT passes165=active16?passes171:1;
   for(UINT sample165=0;sample165<passes165;sample165++){
    if(sample165){
@@ -336,9 +415,24 @@ int main(int argc,char**argv){
   l->SetComputeRootShaderResourceView(1,vb->GetGPUVirtualAddress());
   l->SetComputeRootShaderResourceView(2,ib->GetGPUVirtualAddress());
   l->SetComputeRootShaderResourceView(5,surfaceGPU->GetGPUVirtualAddress());
+  l->SetComputeRootShaderResourceView(6,dense192 && active16 ? va16+U(nv16)*72 : surfaceGPU->GetGPUVirtualAddress());
   l->SetComputeRootUnorderedAccessView(3,out->GetGPUVirtualAddress());
   l->SetComputeRoot32BitConstants(4,52,&camera,0);
-  if(!sample165)l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0);
+  if(profile202){
+   // Identical TLAS, jitter, seeds and previous reservoir. The next dispatch
+   // overwrites this frame's outputs, with an explicit UAV dependency.
+   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,16);
+   for(UINT i=0;i<7;i++){
+    UINT id=(round202+(round202<7?i:6*i))%7;
+    l->SetPipelineState(variants202[id]);
+    l->Dispatch(320,180,1);
+    l->ResourceBarrier(1,&barrier);
+    l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,17+i);
+   }
+   l->ResolveQueryData(ticks,D3D12_QUERY_TYPE_TIMESTAMP,16,8,read,N*4+128);
+   l->SetPipelineState(pso);
+  }
+  if(!sample165 && !constants199[1])l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,0);
   l->Dispatch(320,180,1);
   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,2*sample165+1);
   if(ai.eval(l,out,camera.endpoints,camera.pad,sample165+1==passes165))return 5;
@@ -351,6 +445,7 @@ int main(int argc,char**argv){
   l->SetComputeRootShaderResourceView(1,vb->GetGPUVirtualAddress());
   l->SetComputeRootShaderResourceView(2,ib->GetGPUVirtualAddress());
   l->SetComputeRootShaderResourceView(5,surfaceGPU->GetGPUVirtualAddress());
+  l->SetComputeRootShaderResourceView(6,dense192 && active16 ? va16+U(nv16)*72 : surfaceGPU->GetGPUVirtualAddress());
   l->SetComputeRootUnorderedAccessView(3,out->GetGPUVirtualAddress());
   l->SetComputeRoot32BitConstants(4,52,&camera,0);
   l->Dispatch(480,270,1);
@@ -411,11 +506,26 @@ int main(int argc,char**argv){
   }
   size_t written=(mapped103||outputMode==1||outputMode==3)?O:fwrite(m,4,O,stdout);
   U* ts=(U*)((char*)m+N*4);double ms=1000.0*(ts[finalTick]-ts[0])/freq;
+  if(profile202){
+   double times202[7]={};
+   for(UINT i=0;i<7;++i)times202[(round202+(round202<7?i:6*i))%7]=1000.*(ts[17+i]-ts[16+i])/freq;
+   report202<<round202<<","<<active202<<","<<geom.Triangles.IndexCount/6;
+   for(double val:times202)report202<<","<<val;
+   report202<<endl;++round202;
+  }
   if(fwrite(&ms,8,1,stdout)!=1||fwrite(&samples,4,1,stdout)!=1)return 3;
   if(mapped103){
    double parts[4]={active16?1000.*(ts[11]-ts[10])/freq:0.,0.,0.,1000.*(ts[finalTick]-ts[finalTick-1])/freq};
    for(UINT i=0;i<2*passes165;i++)parts[1+(i&1)]+=1000.*(ts[i+1]-ts[i])/freq;
    if(fwrite(parts,8,4,stdout)!=4)return 3;
+   double detail188[9]={};
+   if(active16){
+    UINT ids[]={10,12,13,14,15,11};
+    for(int j=0;j<5;j++)detail188[j]=1000.*(ts[ids[j+1]]-ts[ids[j]])/freq;
+    detail188[4+action188]=1.;
+    detail188[8]=geom.Triangles.IndexCount/6;
+   }
+   if(fwrite(detail188,8,9,stdout)!=9)return 3;
   }
   if(outputMode){
     UINT64 progress[2]={bridge.published(),bridge.acknowledged()};
@@ -424,11 +534,13 @@ int main(int argc,char**argv){
   read->Unmap(0,nullptr);
   if(written!=O||fflush(stdout))return 3;
  }
+ fprintf(stderr,"V199 tiled=%d partial=%u built=%llu total=%llu\n",int(tiled199),partial199,built199,U(worldFrames)*blocks199);
  fprintf(stderr,"V16 world frames=%u\n",worldFrames);
  fprintf(stderr,"closed frames=%u BLAS=%zu TLAS=%u\n",frames,assets.size(),builds);
  if(waitGrid175())return 2;
  countPSO->Release();ai.close(d);ticks->Release();CloseHandle(event);
  l->Release();alloc->Release();fence->Release();q->Release();
  for(auto b:owned)b->Release();
+ for(int i=1;i<=6;i++)if(variants202[i])variants202[i]->Release();
  pso->Release();root->Release();blob->Release();ad->Release();a->Release();f->Release();d->Release();if(dbg)dbg->Release();
 }

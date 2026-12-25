@@ -44,6 +44,7 @@ class Preview96(GPU):
             if notify:notify()
             self.hit,self.ms,self.samples=struct.unpack('<IdI',self.p.stdout.read(16))
             self.parts=struct.unpack('<4d',self.p.stdout.read(32))
+            self.grid188=struct.unpack('<9d',self.p.stdout.read(72))
             return
         pixels=self.p.stdout.read(self.size[0]*self.size[1]*4)
         if len(pixels)!=self.size[0]*self.size[1]*4:raise RuntimeError('GPU frame failed')

@@ -1,0 +1,12 @@
+@echo off
+setlocal
+set EDPT_REFIT188=
+set EDPT_DYNAMIC_GRID189=
+set EDPT_DIRECT189=
+set EDPT_NO_REUSE198=
+set EDPT_COMPACT191=1
+set EDPT_GPU199=
+set EDPT_EXACT199=1
+set EDPT_FINE199=1
+set EDPT_SINGLE_BLAS199=1
+call "%~dp0RR-1x-Tessellierung.cmd" %*

@@ -1,6 +1,202 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V185 - Deckender Zielmarker
+EDPT rendert das Cockpit mit DirectX Raytracing und rekonstruiert die sichtbare Außenwelt aus den Bilddaten des Spiels. V204 erfasst Geometrie und Materialdaten in 4K. Das Pathtracing läuft mit 2560 × 1440 Pixeln. DLSS Ray Reconstruction liefert das Bild in 3840 × 2160.
+
+[Installation und Bedienung](V166/README.md) · [Entwicklung](agentens.md) · [Lizenzen](THIRD_PARTY_NOTICES.md)
+
+## Original und EDPT im Vergleich
+
+Die Bilder zeigen jeweils dasselbe Motiv. Kameraposition, Stationsrotation und HUD können zwischen den Aufnahmen leicht abweichen. Ein Klick öffnet das jeweilige Bild in voller Größe.
+
+| Original | EDPT mit Pathtracing |
+|:---:|:---:|
+| [![Anflug auf die Station – Original](screenshots/Original_001.jpg)](screenshots/Original_001.jpg) | [![Anflug auf die Station – EDPT](screenshots/Faelschung_001.jpg)](screenshots/Faelschung_001.jpg) |
+| Anflug auf die Station | Anflug auf die Station |
+| [![Cockpit im Gegenlicht der Sonne – Original](screenshots/Original_002.jpg)](screenshots/Original_002.jpg) | [![Cockpit im Gegenlicht der Sonne – EDPT](screenshots/Faelschung_002.jpg)](screenshots/Faelschung_002.jpg) |
+| Cockpit im Gegenlicht der Sonne | Cockpit im Gegenlicht der Sonne |
+| [![Landeplatz im Inneren der Station – Original](screenshots/Original_003.jpg)](screenshots/Original_003.jpg) | [![Landeplatz im Inneren der Station – EDPT](screenshots/Faelschung_003.jpg)](screenshots/Faelschung_003.jpg) |
+| Landeplatz im Inneren der Station | Landeplatz im Inneren der Station |
+
+## V204 im Spiel
+
+Im jüngsten Stationslauf auf einer GeForce RTX 5090 erreichte V204 über 963 gemessene Frameintervalle **23,1 FPS**. Die mediane Framezeit betrug 42,0 ms. Der DXR-Abschnitt einschließlich der GPU-Lichtaufbereitung benötigte im Median der Logintervalle 22,93 ms. Für 60 FPS stehen insgesamt nur 16,67 ms pro Bild zur Verfügung.
+
+V204 begrenzt die indirekten Pfade für entfernte Welttreffer, verwendet Lichtstichproben für sekundäre Cockpittreffer und berechnet die Tiefenlisten auf der GPU. Der [Messbericht](V166/README.md) trennt die Replay-Ergebnisse vom Spielbetrieb. Der Quellordner trägt aus historischen Gründen den Namen V166. Die DLL von V203 bleibt kompatibel.
+
+## Prüfstand und Voraussetzungen
+
+Auf der GeForce RTX 5090 liefen beide NGX-Modi. Der isolierte Live-Test beantwortete 24 von 24 aufgezeichneten Kamerapositionen. Der D3D11-Test prüfte die Reihenfolge von DXR und HUD und die Seitentests deckten Blickwinkel bis 55 Grad ab. Diese Ergebnisse belegen keine Bildrate im Spiel.
+
+Benötigt werden Windows x64, eine DXR- und für den Live-Pfad DLSS-fähige GPU, Python mit NumPy, Pillow und Tkinter, Visual Studio 2022 mit C++-Werkzeugen, Windows SDK und DXC. Weitere Voraussetzungen und die ausgeschlossenen Daten stehen in [agentens.md](agentens.md).
+
+## Herkunft und Lizenzen
+
+EDPT basiert auf dem D3D11-Code von [Elite Dangerous Performance Enhanced (EDPE)](https://github.com/filispeen/EDPE). Ein besonderer Verweis gilt [ED Unofficial Patch (ED-UP)](https://github.com/characterecho-sean/ed-unofficial-patch) von characterecho-sean. Beide Projekte werden getrennt mit ihren jeweiligen Lizenztexten dokumentiert.
+
+[Quellen, Lizenztexte und Zuordnung](THIRD_PARTY_NOTICES.md) enthalten auch die Hinweise zu NVIDIA DLSS/NGX, AMD FidelityFX und Dear ImGui. Für die eigenen EDPT-Erweiterungen ist in diesem Archiv keine zusätzliche Veröffentlichungslizenz festgelegt.
+
+<details>
+<summary>Versionsgeschichte bis V203</summary>
+
+## V203 – feste Lichtmaske und getrennte Szenenprofile
+
+Bei geschlossenem Spiel LiveAktivieren.cmd ausführen, anschließend 4K-Mesh.cmd starten. Im Cockpit F10, dann F11. ZurueckZuV200.cmd stellt die gemeinsame DLL von V200 bis V202 bei geschlossenem Spiel wieder her. Dann den bisherigen Worker verwenden.
+
+V203 verwendet die Qualitätsbasis von V200 ohne Entfernungs-LOD. Die GPU erfasst die Emissionskandidaten im 4K-Raster als 259.200 Wörter mit je 32 Bits. Der Standardpfad überträgt 2.476.804 Byte inklusive der Tiefen- und Materialstichproben. Lichtfarbe und Tiefe der Kandidaten kommen aus der geteilten GPU-Fläche. Im Live203.log zeigen Maske203 1, GPU-Licht 1 und CPU-Paket 2476804 den Standardpfad. ueberAltlimit 1 bedeutet mehr als 262.144 Kandidaten. Der alte Listenpfad bleibt für CPU-Vergleichsmodi verfügbar. Ausfälle der GPU-Freigabe oder des Mappings können weiterhin eine vollständige Übertragung erfordern.
+Bei direkten Punkt- und Spotlichtern auf Cockpitflächen mit mindestens vier Listeneinträgen prüft der Shader das zuletzt blockierende undurchsichtige Cockpitdreieck erneut gegen den nächsten Strahl am selben Oberflächenpunkt. Nur eindeutige Treffer im Inneren ersetzen eine DXR-Abfrage. 4K-Ohne-Blockercache.cmd schaltet diese Optimierung zum Vergleich ab.
+
+Optional 4K-Profil.cmd statt 4K-Mesh.cmd verwenden. Weltraum, Station und Hangar werden separat gezählt. Nach 24 aufeinanderfolgenden aktiven Weltframes derselben Szene folgt alle acht Frames eine Runde bis zu 14 Runden je Kategorie. Die ersten beiden Dutzend Frames dienen dem Anlaufen. Die Kamera wird dabei nicht auf Stillstand geprüft. Bei jedem Profilstart werden die CSV-Dateien neu angelegt. Effekte203-Weltraum.csv, Effekte203-Station.csv und Effekte203-Hangar.csv enthalten die Rohdaten. Nach 14 Messungen erscheint je Kategorie ein gleichnamiger Textbericht. Während der Zusatzmessungen kann das Bild kurz stocken. Für normale FPS 4K-Mesh.cmd verwenden. Die Vergleichsbilder gelangen nicht in die Ausgabe.
+Die Offline-Prüfung mit 3.659.093 Emissionskandidaten testet die Maskenerzeugung und die Übertragung aus D3D11. Der separate Replay prüft den vollständigen Renderpfad mit 128.379 Kandidaten. Die Szenenwechsel im Routing-Test sind simuliert.
+
+
+## V202 – automatische Ausschlusstests
+
+Die separate Diagnose steht unter [Profil202](V166/Profil202/README.md). Sie verwendet den vollständigen V200-Shader und dieselbe Spiel-DLL. V201 bleibt unverändert.
+
+## V201 – Entfernungsabhängige Beleuchtung
+
+Die DLL und der Bildkanal bleiben identisch mit V200. Bei bereits aktiver V200 den bisherigen Worker beenden und 4K-Mesh.cmd aus V201 benutzen. Nur einen Worker starten. Falls eine ältere DLL aktiv ist, bei geschlossenem Spiel LiveAktivieren.cmd ausführen. Im Cockpit F10, dann F11. Für V200 wieder den Worker aus V200 verwenden.
+
+Die Geometrie, die primäre Sichtbarkeit, der DXR-Cockpitpfad und die Auflösungen bleiben unverändert. Die Anzahl der Strahlen zur Umgebungsverdeckung sinkt für die Außenwelt von 12 bis 50 m auf 4 bei 250 m und 2 bei 600 m. Zwischen 800 und 1000 m wird die Fernbeleuchtung eingeblendet. Ab 1000 m bleiben Eigenleuchten, erfasste direkte Beleuchtung und der diffuse Umgebungsanteil. Dort entfallen zusätzliche Sichtbarkeitsstrahlen, Streuung und weitere Bounces. Indirekte Fern-Treffer beenden den Pfad ohne eigene Übergangszone. Auf Flimmern und Helligkeitsänderungen achten.
+4K-Ohne-LOD.cmd deaktiviert nur das Entfernungs-LOD. Live201.log enthält den aktiven Modus und die kumulierten Anteile gültiger Tiefenstichproben vor Cockpitverdeckung. Die vier Prozentwerte überlappen sich. Timing201.csv verwendet weiterhin die Messwerte der DLL200. Die Angabe RIS2 wurde für die als Text gespeicherte Passzahl korrigiert.
+Die Lens-Flare-Behandlung entspricht V200.
+
+
+## V200 – Schattenstrahlen und Cockpitmaske
+
+Bei geschlossenem Spiel LiveAktivieren.cmd ausführen, anschließend 4K-Mesh.cmd starten. Im Cockpit F10, dann F11. ZurueckZuV199.cmd wechselt bei geschlossenem Spiel zurück.
+
+3840 × 2160 für Gitter und Materialdaten, 2560 × 1440 für vier Bounces mit DLSS Ray Reconstruction auf UHD. Die direkte Beleuchtung des Cockpits bleibt wie in V199. Bei indirekten Welttreffern mit mehr als acht Listeneinträgen werden die Beiträge von Punkt- und Spotlichtern auf zwei gewichtete Stichproben verteilt. Die Sichtbarkeit wird je Stichprobe einmal geprüft. Diese Erweiterung verwendet keine eigene zeitliche Historie. An Schattenkanten kann zusätzliches Rauschen auftreten.
+Zum Vergleich den Worker beenden und 4K-Lichtvergleich.cmd bei gleicher Kamera verwenden. Nur die neue Stichprobenauswahl wird abgeschaltet. Live200.log kennzeichnet die Auswahl als RIS2 bzw. voll. Timing200.csv enthält die Einzelzeiten.
+D3D11 schreibt die sechs Materialwörter pro Pixel in zusammenhängenden Gruppen, löscht nur den Zähler und übermittelt die Befehle vor dem Lesen. Map wartet weiter auf die aktuellen Daten.
+Für erkannte additive Flares nach der Bildkomposition wird bei kompatiblem UHD-Ziel eine private Schablone aus den DXR-Treffern erzeugt. edpt_compositor_v75.log protokolliert unter V200 flare die erkannten, vor der Komposition aufgetretenen, maskierten und inkompatiblen Draws. Bereits ins Bild integrierte Lichtflecken werden so nicht entfernt. Strg+F8 schaltet testweise alle erkannten Flares aus und wieder ein.
+
+
+## V199 – ReSTIR DI und partieller Gitterbau
+
+Bei geschlossenem Spiel LiveAktivieren.cmd ausführen, anschließend 4K-Mesh.cmd starten. Im Cockpit F10, dann F11. Zum Vergleich den Worker beenden und 4K-Referenz.cmd starten. ZurueckZuV198.cmd setzt bei geschlossenem Spiel die vorherige DLL zurück.
+
+Geometrie und Materialdaten bleiben bei 3840 × 2160. DXR arbeitet mit 2560 × 1440 und vier Bounces, DLSS Ray Reconstruction liefert UHD. Das DXR-Cockpit bleibt aktiv.
+ReSTIR DI wählt für entfernte Weltflächen bei mehr als acht Emissionsquellen eine Sichtbarkeitsprobe aus acht neuen Kandidaten und gültigen früheren Proben. Tiefe, Normalen und Kamerazustand begrenzen die Wiederverwendung. Bei Lichtwechseln auf Rauschen und Nachziehen achten.
+Der GPU-Pass lighting199.bin übernimmt Sektorauswahl und Restlichtberechnung für kompakte Eingaben. Kalibrierung und Teile der Lichtauswahl laufen auf der CPU. Zwölf BLAS-Bereiche teilen eine Zählerabfrage. Ein Kameraposenwechsel erzwingt den vollständigen Aufbau. Spätere diffuse Treffer verwenden vereinfachte Normalen.
+4K-Referenz.cmd deaktiviert diese vier Änderungen gemeinsam. Live199.log und Timing199.csv für Vergleiche bei gleicher Kamera verwenden.
+
+Im isolierten Replay mit 32 Emittern lag der Median der DXR-Phase mit ReSTIR bei 21,72 und 22,27 ms, mit vollständiger Lichtauswertung bei 26,74 ms. Dies sind keine Live-FPS. Nsight Graphics konnte die gesperrten GPU-Zähler nicht lesen. Die Messung verwendet D3D12-Zeitstempel.
+
+
+## V198 - UHD-Weltgitter mit DLSS Quality
+
+Elite und Worker beenden. V198/LiveAktivieren.cmd, V198/4K-Mesh.cmd und Elite starten. Im Cockpit F10 und F11. Zum Wechsel auf V197 beide beenden und V198/ZurueckZuV197.cmd starten.
+
+Geometrie und Materialdaten 3840 x 2160, Pathtracing 2560 x 1440 mit vier Bounces, DLSS Ray Reconstruction auf 3840 x 2160. IPC EDPT198, Live198.log und Timing198.csv. Die FHD-Startdateien aus V197 gelten hier nicht.
+
+Adaptive Tessellierung mit exakter Wiederverwendung bei unveraenderter Projektion und effektiver Tiefe. Die Vergleichsdaten liegen getrennt von den Materialindizes. Projektionswechsel schreiben die Referenztiefe direkt beim Neubau. Kein Refit im 4K-Profil. Der Live-Pfad verwendet primaere Treffer fuer die Zaehler und die Cockpittiefe. Die Zaehler sind Naeherungen mit Jitter. Der normale Offline-Test behaelt die vollstaendigen unverschobenen Treffer-IDs.
+
+Wenn die Treiberfreigabe es erlaubt, schreibt der D3D11-Shader direkt in die gemeinsame UINT-Textur. Sonst bleibt der Kopierpfad aktiv. Die Map-Synchronisation und die D3D12-Kopie in den lokalen Puffer bleiben erforderlich fuer diesen Pfad. Lesbare HDR-Ziele werden direkt abgetastet. Der Compositor protokolliert den direkten Schreibpfad als V198 direct grid UAV.
+
+Lichtcache im Log zeigt Treffer pro Intervall. D ist Dekodierung, T und U sind Kacheln fuer Punkte und Spots, C sind Kegelgrenzen, P und S sind Vorhersagen. Belichtung und Restlicht werden neu angepasst. Emitter werden parallel in zehn horizontalen Streifen in Rasterreihenfolge ausgewertet.
+
+Tests im Quellordner mit predict166.cmd, neural.cmd, check.cmd und incremental.cmd. Nach check.cmd prueft python -B verify/lights198.py die Lichtpakete. Fuer den Replay EDPT_COMPACT191, EDPT_ADAPTIVE193, EDPT_FAST_BUILD189, EDPT_REBUILD188, EDPT_WORLD_PASSES und EDPT_LIVE_TAGS198 auf 1 setzen. Dann python -B sync.py --test --scene hangar --lamps178 0 1 mit lokaler Licht178.bin. EDPT_STATIC188=1 fixiert die Kamera. EDPT_DYNAMIC189=1 und EDPT_SMALL189=1 ohne EDPT_STATIC188 testen Bewegung.
+
+
+## V197 - Kompaktes FHD-Mesh mit DLSS Performance
+
+Elite und Worker beenden. V197/LiveAktivieren.cmd, V197/FHD-Mesh.cmd und Elite starten. Im Cockpit F10 und F11. Zum Wechsel auf V196 beide beenden und V197/ZurueckZuV196.cmd starten.
+
+Das Profil nutzt die adaptive Tessellierung aus V193 auf 1920 x 1080 ohne Refit. Leere Zellen entfallen bis auf einen Sicherheitsplatz. Zusammenhaengende Flaechen teilen sich groessere Quads. Live197.log meldet mittlere Zellen und Dreiecke der Welt-BLAS ohne Frames mit fehlender Messung. Timing197.csv, IPC EDPT195. DLSS RR 1920 x 1080 auf 3840 x 2160.
+
+Test gegen Lichtlecks bei einem Live-Pass. Der Worker kodiert Cockpittiefe ausserhalb der Zaehlerpixel im Alphakanal. Vor dem HUD ergaenzt die DLL die Tiefe bei passendem beschreibbarem UHD-DSV per Reverse-Z. Primaere Weltflaechen jenseits 10 m nutzen vorhandene positive Lichtdifferenzen anstelle der Punkt- und Spot-Neuberechnung. Sichtpruefung im Spiel steht aus.
+
+
+## V196 - Full HD mit DLSS Performance auf UHD
+
+Elite und Worker beenden. Wenn noch V194 aktiv ist, V196/LiveAktivieren.cmd starten. V196 verwendet dieselbe DLL wie V195. V196/FHD-Adaptiv.cmd und Elite starten, im Cockpit F10 und F11. Fuer den Rueckweg zu V194 beide beenden und V196/ZurueckZuV194.cmd verwenden.
+
+Weltgitter, Materialdaten und Pathtracing bleiben bei 1920 x 1080. DLSS Ray Reconstruction rekonstruiert aus HDR-Farbe, Tiefe, Bewegungsvektoren und Materialinformationen direkt 3840 x 2160. Die Farbkonvertierung arbeitet auf der UHD-Ausgabe. Der bilineare Pass entfaellt. IPC EDPT195, Live196.log, Timing196.csv. Adaptiv-Replay mit 16 Weltframes erfolgreich.
+
+## Archiv V195 - Full-HD-Test mit finaler UHD-Ausgabe
+
+Elite und Worker beenden, V195/LiveAktivieren.cmd starten, dann V195/FHD-Adaptiv.cmd und Elite starten. Im Cockpit F10 und F11 verwenden. Fuer den Rueckweg beide beenden, V195/ZurueckZuV194.cmd ausfuehren und den V194-Worker verwenden. Die V195-DLL und der V195-Worker benoetigen einander (EDPT195 / Test195).
+
+Elite bleibt auf 3840 x 2160. Der D3D11-Export reduziert die Welt auf 1920 x 1080 (58 060 800 Bytes). Gitter, Weltmaterialien, DXR und NGX RR mit DLAA laufen in FHD. Nach der Farbkonvertierung skaliert der letzte Pass bilinear auf UHD. Native HUD-Passes und Quelldaten des Spiels bleiben in UHD. Strg+F8 schaltet testweise bekannte native Blendeneffekte aus und wieder ein. Status und unterdrueckte Draws im Spielordner in edpt_compositor_v75.log. Der Filter startet aus. Live195.log und Timing195.csv erfassen die Leistung.
+
+Vergleich mit V194 Adaptiv (EDPT_WORLD_PASSES=1, EDPT_DYNAMIC_GRID189=1, EDPT_FAST_BUILD189=1, EDPT_COMPACT191=1), je 16 Weltframes. Replay-Median Worker 49,95 auf 29,29 ms. Keine Live-FPS-Prognose. Nach neural.cmd, predict166.cmd und check.cmd mit python -B sync.py --test --scene hangar --lamps178 0 1 testen. Fuer compare195.py stattdessen EDPT_REBUILD188=1 und EDPT_ADAPTIVE193=1 anstelle von EDPT_DYNAMIC_GRID189 setzen und die Ausgabe mit EDPT_COMPACT191=1 als fhd.txt und ohne als full195.txt speichern.
+
+## Archiv V194 - DXR-Cockpit bei Kameraaussetzern
+
+Elite und Worker beenden. V194/LiveAktivieren.cmd installiert EDPT194.testbin. V194/RR-1x-Tessellierung.cmd starten, Elite starten und im Cockpit F10, dann F11 verwenden. Bei beendetem Spiel und Worker stellt V194/ZurueckZuV193.cmd die von V193 verwendete V191-DLL wieder her. IPC bleibt EDPT191.
+
+Die bekannten Cockpit-Meshes inklusive der sechs Panel-Draws werden im aktiven Cockpitpfad unabhaengig von der Kamerapose unterdrueckt. Der Compositor zeigt am bestaetigten HUD-Ziel nach dem ersten gueltigen DXR-Bild die letzte Textur ohne Ablaufzeit, bis neue Daten eintreffen, F11 deaktiviert wird oder das Geraet wechselt. Bei ausbleibender Pose kann das Bild stehen bleiben. Live194.log zaehlt nur neue Bilder. edpt_compositor_v75.log zaehlt unter V194 auch gehaltene Ausgaben in applied und getrennt in held. check.cmd testet 4096 Aussetzer und die GPU-Ausgabe ohne aktuelle Pose oder Mesh-Nachweis. Live-Test steht aus.
+
+## Archiv V193 - Adaptive Tessellierung
+
+Die Spiel-DLL bleibt auf V191. Alten Worker beenden und V193/RR-1x-Tessellierung.cmd starten. Zum Vergleich am gleichen Ort V193/RR-1x-Schnellbau.cmd starten. Nur einen Worker gleichzeitig verwenden. Live193.log und Timing193.csv enthalten beide Profile. V192/RR-1x-Schnellbau.cmd bleibt als Rueckweg erhalten.
+
+EDPT_ADAPTIVE193=1 mit EDPT_REBUILD188=1 ohne EDPT_SHARED182. Jeder 8x8-Block prueft die reziproke Tiefe der urspruenglichen Eckpunkte auf Ebenheit. An Tiefenspruengen und bei ungueltigen Nachbarn bleibt die feine Aufteilung. Zellen mit 2, 4 oder 8 Pixeln Kantenlaenge nutzen die projizierte Trefferposition innerhalb des Blocks fuer den Zugriff auf die 4K-Materialdaten. Die GPU baut das Gitter weiterhin pro Frame auf.
+
+Replay wie V192, jeweils ohne und mit EDPT_ADAPTIVE193=1, ohne EDPT_DENSE192. Mit EDPT_CAPTURE193=1 nach beiden Laeufen verify/frames193.raw separat als ref.raw und adaptive.raw sichern, Logs als ref.txt und adaptive.txt speichern. python -B compare193.py ref adaptive vergleicht 16 Bilder. Fuer den synthetischen Belastungstest EDPT_FILLED193=1 setzen und EDPT_COMPACT191 entfernen.
+
+RTX 5090, Median im Replay Schnellbau / Tessellierung. Standard Gitter 12,77 / 5,31 ms, Worker 49,71 / 42,13 ms. Synthetisch aufgefuellt Gitter 19,40 / 5,86 ms, Worker 57,09 / 53,54 ms, DXR 21,80 / 29,87 ms. Keine Aenderung der Trefferkennungen in beiden Tests. Rund 0,17 Prozent der Pixel mit mehr als 8/255 Abweichung in mindestens einem Farbkanal. Live-Vergleich ausstehend.
+
+## Archiv V192 - Kompaktes DXR-Gitter
+
+Die Spiel-DLL und das externe Protokoll bleiben auf V191. Alten Worker beenden und V192/RR-1x-Kompakt.cmd starten. Zum Vergleich V192/RR-1x-Schnellbau.cmd in derselben Szene verwenden. Nur einen Worker starten. V191/RR-1x-Schnellbau.cmd bleibt als Rueckweg erhalten.
+
+EDPT_DENSE192=1 mit EDPT_REBUILD188=1 ohne EDPT_SHARED182 verdichtet die belegten 4K-Zellen je Wave. Ein inaktiver Platz fuer Pixel 0 bleibt bei Bedarf erhalten. Die Original-ID im freien Tiefenbereich liefert Materialdaten. Pro Frame wird der Zaehler (4 Bytes) vor dem BLAS-Bau synchron gelesen. Diese Wartezeit steckt in Vertices. Speicher bleibt fuer Vollbelegung reserviert. Live192.log meldet die mittlere Zahl der Gitterzellen. Timing192.csv erfasst weiter die DLL191. Worker und neural.exe gemeinsam aktualisieren (neun statt acht doubles).
+
+Replay wie V191 mit EDPT_COMPACT191=1, einmal ohne und einmal mit EDPT_DENSE192=1. python -B compare192.py base.txt dense.txt vergleicht Bildhashes und Zeiten. RTX 5090, zwei Laeufe je Profil in Reihenfolge A B B A. Median Worker A 54,00 und 53,61 ms, B 49,31 und 50,38 ms. Alle 16 Bilder je Lauf identisch. Keine Live-FPS-Messung.
+
+## Archiv V191 - Kompakte Lichtdaten
+
+Spiel und Worker beenden. V191/LiveAktivieren.cmd ausfuehren, V191/RR-1x-Schnellbau.cmd und dann Elite starten. Rueckweg bei beendetem Spiel und Worker ueber V191/ZurueckZuV190.cmd. DLL und Worker muessen zusammenpassen.
+
+4K-Geometrie und Materialdaten bleiben auf dem direkten GPU-Pfad. Pathtracing mit 2560x1440, vier Bounces und DLSS RR auf 4K. Das CPU-Paket (EDPT191, Tag 401) enthaelt Lichtproben, HUD-Tiefen und bis zu 262144 Emissionskandidaten. Bei Ueberlauf oder fehlendem Direktpfad bleibt die Vollkopie verfuegbar. Der grosse gemeinsame Speicher bleibt reserviert.
+
+Im Replay wurden 2980552 statt 232243200 Bytes in den gemeinsamen Speicher kopiert. Der GPU-Readback nutzt einen festen Puffer von 4585732 Bytes. Map kann weiterhin warten. Im Spiel CPU-Paket in Live191.log sowie Pause_SurfaceMap und Pause_MemCopy in Timing191.csv vergleichen.
+
+Replay nach predict166.cmd und check.cmd mit EDPT_WORLD_PASSES=1, EDPT_FAST_BUILD189=1 und EDPT_REBUILD188=1. python -B sync.py --test --scene hangar --lamps178 0 1 zuerst ohne EDPT_COMPACT191 nach full.txt und dann mit EDPT_COMPACT191=1 nach compact.txt umleiten. python -B compare191.py prueft die Ergebnisse.
+
+## Archiv V190 - Zeitmessungen im Spiel
+
+Spiel und Worker beenden, V190/LiveAktivieren.cmd aufrufen, V190/RR-1x-Schnellbau.cmd und Elite starten. Rueckweg bei beendetem Spiel ueber V190/ZurueckZuV189.cmd. Die 4K-Daten und das Renderverfahren bleiben unveraendert. V190 benoetigt EDPT190.testbin fuer Spielmessungen. Die zusaetzliche Timing190-Abbildung ist optional und verwendet QPC und zwei aufeinanderfolgende Anfragetoken.
+
+Live190.log enthaelt Intervallmediane. Timing190.csv nennt pro Anfrage die Worker-Dauer und die anschliessende Pause bis zum Eingang der Folgeanfrage in ms. Nur die Pause_* Spalten addieren. Sie sind auf diese Pause beschnitten. Pause_Rest umfasst unbekannte Abschnitte. Ohne eindeutigen Present auf dem Renderthread fehlen die betreffenden Spalten. Leere Felder sind keine Nullmessungen. Pausen ueber 250 ms werden ausgelassen. Waitable_in_NachPresent ist eine Teilzeit. RueckgabeCPU und PackCPU messen das Einreihen der Befehle. TinyMap misst die Blockierung am Synchronisationspixel inklusive vorheriger GPU-Arbeit, SurfaceMap den Zugriff auf die Lesetextur, MemCopy das Kopieren der 232243200 Bytes. Present misst den Aufruf auf der CPU. BisCapture umfasst auch Spielarbeit ausserhalb der DLL.
+
+incremental.cmd erzeugt aus src/dxgi_observer.cpp eine instrumentierte Kopie und kompiliert sie mit context_census.cpp. Nach eigenem DLL-Build TEST in wechsel.py aktualisieren. check.cmd testet den Leseweg mit lokalen D3D11-Texturen. python -B test_timing190.py testet Ueberlappungen. Replay mit --test nutzt separate Test190-Dateien und hat keinen echten Spiel-Present.
+
+## Archiv V189 - Schnellbau und adaptives Refit
+
+V187-Spiel-DLL bleibt installiert. Alten Worker beenden. Im Anflug zuerst V189/RR-1x-Schnellbau.cmd testen (PREFER_FAST_BUILD, kein Vergleich). RR-1x-Adaptiv.cmd fuer kleine Aenderungen und Stillstand. RR-1x-Direkt.cmd ist ein Experiment ohne Belegungspruefung und kann die Strahlen stark verlangsamen. RR-1x-Refit.cmd behaelt die Strategie aus V188. Rueckweg per V188/RR-1x-Refit.cmd.
+
+Adaptiv verwendet vier private Vertexslots und kollabiert leere Zellen auf einen endlichen Punkt statt NaN. Kein Wechsel inaktiver DXR-Primitiven. Vollbau bei mehr als 0,1 Prozent Sichtbarkeitswechseln pro Frame, ueber 0,4 Prozent kumuliert, groesserer Aenderung der Kamerabasis oder nach 30 Updates. Experimentelle Grenzen. Identische Kamera und Tiefe erlauben Wiederverwendung. SHARED182 bleibt ausgeschlossen. Siehe https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html und https://developer.nvidia.com/blog/best-practices-using-nvidia-rtx-ray-tracing/
+
+Live189.log zeigt Profil, Angewendet/s aus Zaehler und exakter Intervallzeit sowie Median von Anfrageabstand und Pause nach Worker (ohne Szenenwechsel und Pausen ab 250 ms). Kein Present-Zaehler. EDPT_DYNAMIC189=1 aktiviert im Testclient wechselnde Abdeckung auf CPU-Frames. EDPT_SMALL189=1 begrenzt sie bis auf zwei grosse Bewegungstests auf 16 x 16 Zellen. Nach check.cmd das jeweilige Profil mit --test --scene hangar --lamps178 0 1 starten.
+
+RTX 5090, je 16 Weltframes. Kleine Wechsel: V188-Strategie 41,93 ms Worker, Adaptiv 37,69 ms mit 11 Refits und 5 Neubauten, 16 identische Bilder. Grosse Wechsel: V188-Strategie 41,95 ms, Adaptiv 45,82 ms, Schnellbau 40,00 ms. Bei beiden neuen Profilen 15/16 Bilder identisch. Im abweichenden Bild n=5 gleiche Objekt-IDs, 270 Pixel ueber 8/255 Abweichung, maximal 28/255. Keine Live-FPS-Prognose.
+
+## Archiv V188 - Gittervergleich und optionales DXR-Refit
+
+V187-Spiel-DLL und IPC bleiben gleich. Alten Worker beenden. V188/RR-1x-Refit.cmd testet Refit und exakte Wiederverwendung, RR-1x.cmd nur exakte Wiederverwendung, RR-1x-Neubau.cmd erzwingt Neubau ohne Vergleich. Rueckweg per V187/RR-1x.cmd. Gitter, Material und HDR 3840 x 2160, DXR 2560 x 1440, vier Bounces, RR 3840 x 2160.
+
+Live188.log trennt GPU-Kopie, Vergleich inklusive Synchronisation, Vertices, BLAS und TLAS. Die letzten drei Zaehler geben Neubau, Wiederverwendung und Refit je Logintervall an. Die Oberflaeche wird immer aktualisiert. Der Vergleich prueft alle effektiven Tiefen bitgenau und die ersten 64 Kamerabytes. Andere Belegung erzwingt Neubau. Refit nur bei festen Indizes und maximal 30 Updates zwischen Neubauten. Falls fast immer neu gebaut wird, kostet der Vergleich zusaetzliche Zeit.
+
+Replay: EDPT_WORLD_PASSES=1, python -B sync.py --test --scene hangar --lamps178 0 1. Varianten separat mit EDPT_REBUILD188=1 oder EDPT_REFIT188=1. EDPT_STATIC188=1 wiederholt die erste Pose. EDPT_CAPTURE188=1 speichert Testbild n=5 als verify/compare188.raw. Die aufgezeichnete Flaeche bleibt bis auf die bewegten Testobjekte gleich, daher keine Aussage ueber die Live-Trefferquote.
+
+RTX 5090, zweites Vergleichspaar: Gitter 16.21 / 3.08 ms, Worker 55.20 / 46.21 ms (Neubau / Refit). 11 Updates und 5 Neubauten. 15 von 16 Bildpruefsummen identisch. Bei n=5 gleiche Objekt-IDs, maximale RGB-Abweichung 22/255, 271 Pixel ueber 8/255. Feste Pose: Gitter 16.68 / 0.87 ms und alle 16 Bilder identisch.
+
+## Archiv V187 - 4K-Aussengitter
+
+Elite und alten Worker beenden. V187/LiveAktivieren.cmd vor dem Spielstart, dann V187/RR-1x.cmd. Zurueck bei beendetem Spiel ueber V187/ZurueckZuV186.cmd und V186/RR-1x.cmd. V187 nutzt eigene IPC-Namen und benoetigt EDPT187.testbin. Die SHA256-Pruefsumme in wechsel.py nach einem eigenen Build aktualisieren.
+
+Bei 4K-Spielaufloesung erfasst der Shader pro Pixel Tiefe, Material, Beleuchtung und HDR. Kleinere Quellen liefern keine zusaetzlichen Details. 3840 x 2160 Zellen, zwei Dreiecke pro Zelle. Transport 15360 x 3780 RGBA8, 3240 Zeilen Material plus 540 Zeilen HDR. DXR 2560 x 1440, ein Sample, vier Bounces. DLSS RR 3840 x 2160.
+
+RTX 5090, drei abwechselnde Hangarreplays pro Version mit EDPT_WORLD_PASSES=1 und python -B sync.py --test --scene hangar --lamps178 0 1. Gleiche Posen, Lichtdaten und Quellaufnahme, je 16 Weltframes. Median der Laufmediane V186 / V187 in ms: Worker 52.46 / 79.06, Gitter 6.58 / 23.90, DXR 29.28 / 31.31. Phasen ueberlappen. Keine Spielfps-Messung, Live-Aufnahme und Transfer im Spiel separat pruefen.
+
+## Archiv V186 - Orange Lichtpunkte
+
+Worker beenden und V186/RR-1x.cmd starten. Keine neue Spiel-DLL. Gitter und DXR 2560 x 1440, RR-Ausgabe 3840 x 2160. Wie V184 werden entfernte Beschriftungen vor RR eingemischt. Der Zielring kann wieder teilweise transparent erscheinen. EDPT_AMBER186=1 testet beim Hangarreplay eine einzelne Leuchte und zwei Linienhelligkeiten auf die feste V185-Farbe. 16 Weltframes bestanden.
+
+## Archiv V185 - Deckender Zielmarker
 
 Bisherigen Worker beenden und V185/RR-1x.cmd starten. Vier Bounces, 2560 x 1440 intern, 3840 x 2160 Ausgabe. Keine neue Spiel-DLL. Rueckweg ueber V184/RR-1x.cmd.
 
@@ -173,14 +369,4 @@ Mit aktivem V147-Spielmodul fordert `Aufnahme.cmd` nach acht Sekunden im Vorderg
 
 Die Rohdaten liegen unter `<Spielordner>\edpt-full-v140\<Aufnahme-ID>`. Unter `results\<Aufnahme-ID>\uhd` enthält `dxr.png` die berechnete Szene und `display.png` die externe HUD-Vorschau. Wiederholte Läufe können diese Dateien überschreiben.
 
-## Prüfstand und Voraussetzungen
-
-Auf der GeForce RTX 5090 liefen beide NGX-Modi. Der isolierte Live-Test beantwortete 24 von 24 aufgezeichneten Kamerapositionen. Der D3D11-Test prüfte die Reihenfolge von DXR und HUD und die Seitentests deckten Blickwinkel bis 55 Grad ab. Diese Ergebnisse belegen keine Bildrate im Spiel.
-
-Benötigt werden Windows x64, eine DXR- und für den Live-Pfad DLSS-fähige GPU, Python mit NumPy, Pillow und Tkinter, Visual Studio 2022 mit C++-Werkzeugen, Windows SDK und DXC. Weitere Voraussetzungen und die ausgeschlossenen Daten stehen in [agentens.md](agentens.md).
-
-## Herkunft und Lizenzen
-
-EDPT basiert auf dem D3D11-Code von [Elite Dangerous Performance Enhanced (EDPE)](https://github.com/filispeen/EDPE). Ein besonderer Verweis gilt [ED Unofficial Patch (ED-UP)](https://github.com/characterecho-sean/ed-unofficial-patch) von characterecho-sean. Beide Projekte werden getrennt mit ihren jeweiligen Lizenztexten dokumentiert.
-
-[Quellen, Lizenztexte und Zuordnung](THIRD_PARTY_NOTICES.md) enthalten auch die Hinweise zu NVIDIA DLSS/NGX, AMD FidelityFX und Dear ImGui. Für die eigenen EDPT-Erweiterungen ist in diesem Archiv keine zusätzliche Veröffentlichungslizenz festgelegt.
+</details>

@@ -690,6 +690,9 @@ inline void light_draw(ID3D11DeviceContext* ctx) noexcept {try{
 }catch(...) {}}
 inline UINT light_cb_size(ID3D11Resource* r){if(!r)return 0;ComPtr<ID3D11Buffer> b;if(FAILED(r->QueryInterface(IID_PPV_ARGS(b.GetAddressOf()))))return 0;D3D11_BUFFER_DESC d{};b->GetDesc(&d);return (d.BindFlags&D3D11_BIND_CONSTANT_BUFFER)&&d.ByteWidth<=1048576?d.ByteWidth:0;}
 
+// Retain the validated cockpit keys across partial camera samples.
+inline std::vector<MeshKey> cockpit194;
+inline UINT64 keySession194=0;
 inline thread_local bool matched100=false;
 inline ShipRecord first102{};
 inline UINT64 session102=0,frame102=0;
@@ -708,15 +711,14 @@ inline bool validPrevious102(){
 }
 inline void request100(const ShipRecord& rec){
  auto& st=edpt_compositor74::state;
- if(!st.armed||!st.prior||rigidPrevious.size()!=33||std::abs(rec.scale-1)>.001)return;
- if(session102!=startTick){session102=startTick;st.continuity={};st.calibrated=false;}
+ if(!st.armed||cockpit194.size()!=33||std::abs(rec.scale-1)>.001)return;
+ if(session102!=startTick){session102=startTick;}
  if(!st.identified){
   first102=rec;frame102=frame;
   st.earlyCamera=find102(rec)!=nullptr;
-  st.begin102(st.earlyCamera||validPrevious102(),GetTickCount64());
+  st.identified=true;
+  if(!st.earlyCamera&&!validPrevious102())++st.deferredProof;
  }
- matched100=frame102==frame&&std::memcmp(first102.pos,rec.pos,sizeof(rec.pos))==0&&
-            std::memcmp(first102.q,rec.q,sizeof(rec.q))==0;
 }
 inline void resolve102(){
  auto& st=edpt_compositor74::state;
@@ -749,28 +751,18 @@ inline void resolve102(){
 }
 inline bool suppress100(ID3D11DeviceContext* dc,UINT count,UINT instances,UINT start,INT base){
  auto& st=edpt_compositor74::state;
- if(!st.calibrated||!st.armed||!st.replace||instances!=1||st.ctx.Get()!=dc)return false;
+ if(!st.armed||instances!=1||st.ctx.Get()!=dc)return false;
+ // Match the exact bound buffers independently of camera/instance decoding.
+ // This includes depth, material and live panel passes.
+ if(matched100){++st.skipped;return true;}
  // The six depth passes and the MRT pass use different vertex shaders.
- if(!matched100){
-  if(st.skipped && !st.surface.tracking && !st.surface.queued && !st.requested){
+ if(st.skipped && !st.surface.tracking && !st.surface.queued && !st.requested){
    ComPtr<ID3D11PixelShader> shader;dc->PSGetShader(&shader,nullptr,nullptr);
    UINT64 hash=0;UINT size=sizeof(hash);
    if(shader)shader->GetPrivateData(kEdpeShaderHashGuid,&size,&hash);
    st.surface.material(st.dev.Get(),dc,st.deferred.Get(),hash);
   }
-  return false;
- }
- std::unique_lock<std::mutex> l(guard);
- if(!enabled||rigidPrevious.size()!=33)return false;
- UINT stride=0,off=0,io=0;DXGI_FORMAT fmt{};
- ComPtr<ID3D11Buffer> vb,ib;dc->IAGetVertexBuffers(1,1,vb.GetAddressOf(),&stride,&off);dc->IAGetIndexBuffer(ib.GetAddressOf(),&fmt,&io);
- if(!vb||!ib||stride!=40||fmt!=DXGI_FORMAT_R16_UINT)return false;
- MeshKey m{uintptr_t(vb.Get()),uintptr_t(ib.Get()),off,io,count,start,base};
- if(std::find(rigidPrevious.begin(),rigidPrevious.end(),m)==rigidPrevious.end())return false;
- // Preserve the live instrument texture on both sides.
- l.unlock();
- if(count==408){++st.panelDraws;return false;}
- ++st.skipped;return true;
+ return false;
 }
 #include "pass107.h"
 inline void identity_draw(ID3D11DeviceContext* ctx,UINT count,UINT instances,UINT start,INT base,UINT first) noexcept {try{
@@ -787,12 +779,26 @@ inline void identity_draw(ID3D11DeviceContext* ctx,UINT count,UINT instances,UIN
     if(!vs)++diag627NoVS;else if(!hashOK)++diag627NoHash;else if(geometryPass)++diag627Target;else ++diag627Other;
     if(frame%60==0&&hashOK&&(diag627Hashes.size()<256||diag627Hashes.count(hash)))++diag627Hashes[hash];
     const bool materialPass=mat82Total<192 && mat82Frame!=frame && !rigidPrevious.empty(); // V821 separate material passes
-    if(!geometryPass&&!materialPass)return;
+    auto& dxr194=edpt_compositor74::state;
+    bool check194=dxr194.armed && dxr194.ctx.Get()==ctx && instances==1;
+    // Only query extra IA bindings for index counts in the cockpit set.
+    if(!geometryPass&&!materialPass){
+        if(!check194)return;
+        auto& candidates=rigidPrevious.size()==33?rigidPrevious:cockpit194;
+        if(std::none_of(candidates.begin(),candidates.end(),[count](const MeshKey& m){return std::get<4>(m)==count;}))return;
+    }
     if(geometryPass)++identityDraws;
     if(geometryPass&&identityRows>=4096){++identityDropped;return;}
     ID3D11Buffer* raw[2]{};UINT stride[2]{},off[2]{};ctx->IAGetVertexBuffers(0,2,raw,stride,off);
     ComPtr<ID3D11Buffer> v0,v1,ib;v0.Attach(raw[0]);v1.Attach(raw[1]);DXGI_FORMAT fmt{};UINT io=0;ctx->IAGetIndexBuffer(ib.GetAddressOf(),&fmt,&io);
     D3D11_PRIMITIVE_TOPOLOGY topo{};ctx->IAGetPrimitiveTopology(&topo);
+    if(check194 && v1 && ib && stride[1]==40 && fmt==DXGI_FORMAT_R16_UINT && topo==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST){
+        if(keySession194!=startTick){keySession194=startTick;cockpit194.clear();}
+        MeshKey key{uintptr_t(v1.Get()),uintptr_t(ib.Get()),off[1],io,count,start,base};
+        if(rigidPrevious.size()==33 && std::find(rigidPrevious.begin(),rigidPrevious.end(),key)!=rigidPrevious.end() && cockpit194!=rigidPrevious)
+            cockpit194=rigidPrevious;
+        matched100=std::find(cockpit194.begin(),cockpit194.end(),key)!=cockpit194.end();
+    }
     if(materialPass&&v1&&ib&&stride[1]==40&&fmt==DXGI_FORMAT_R16_UINT&&topo==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST){
         MeshKey m{reinterpret_cast<uintptr_t>(v1.Get()),reinterpret_cast<uintptr_t>(ib.Get()),off[1],io,count,start,base};if(std::find(rigidPrevious.begin(),rigidPrevious.end(),m)!=rigidPrevious.end())mat82_capture(ctx,m);
     }
@@ -800,7 +806,7 @@ inline void identity_draw(ID3D11DeviceContext* ctx,UINT count,UINT instances,UIN
     if(identityRows>=4096){++identityDropped;return;}
     if(!v0||!v1||!ib||stride[0]!=8||stride[1]!=40||fmt!=DXGI_FORMAT_R16_UINT||topo!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)return;
     const MeshKey mesh79{reinterpret_cast<uintptr_t>(v1.Get()),reinterpret_cast<uintptr_t>(ib.Get()),off[1],io,count,start,base};
-    const bool knownMesh710=std::find(rigidPrevious.begin(),rigidPrevious.end(),mesh79)!=rigidPrevious.end();
+    const bool knownMesh710=matched100||std::find(rigidPrevious.begin(),rigidPrevious.end(),mesh79)!=rigidPrevious.end();
     if(!vbFull79 && !knownMesh710){++drawSkipped710;return;}
     ComPtr<ID3D11ShaderResourceView> view;ctx->VSGetShaderResources(33,1,view.GetAddressOf());if(!view)return;
     D3D11_SHADER_RESOURCE_VIEW_DESC vd{};view->GetDesc(&vd);if(vd.ViewDimension!=D3D11_SRV_DIMENSION_BUFFER)return;

@@ -7661,6 +7661,42 @@ static inline StationOptDrawAction evaluateStationOptDrawGate(
     return StationOptDrawAction::Pass;
 }
 
+static bool hasFlareArtSheetsBound(ID3D11DeviceContext*);
+static bool isAdditiveBlendBound(ID3D11DeviceContext*);
+template<class F> static bool flare200(ID3D11DeviceContext* c,UINT vertices,UINT instances,F issue){
+ auto& s=edpt_compositor74::state;
+ if(!s.active || c!=s.ctx.Get() || !instances || vertices<3 || vertices>12 || !s.resident194())return false;
+ auto v=getFastBoundVsHash(c),p=getFastBoundPsHash(c);
+ const bool known=edpe::isKnownFlareVsHash(v) || (edpe::isKnownFlarePsHash(p) && p!=0x912477AEF6958379ull);
+ if(!known && p!=0x912477AEF6958379ull && !getFastBoundVsReadsDepthT0(c))return false;
+ if(!isAdditiveBlendBound(c) || (!known && !hasFlareArtSheetsBound(c)))return false;
+ ++s.candidates200;
+ if(s.noFlares195){++s.hidden195;return true;}
+ if(!s.emitted){++s.early200;return false;}
+ using Microsoft::WRL::ComPtr;
+ ComPtr<ID3D11RenderTargetView> rt;
+ ComPtr<ID3D11DepthStencilView> z;
+ ComPtr<ID3D11DepthStencilState> prev;
+ UINT ref=0;c->OMGetDepthStencilState(&prev,&ref);
+ ID3D11RenderTargetView* bound[8]={};
+ c->OMGetRenderTargets(8,bound,&z);rt.Attach(bound[0]);
+ bool multi=false;
+ for(int i=1;i<8;i++)if(bound[i]){multi=true;bound[i]->Release();}
+ D3D11_DEPTH_STENCIL_DESC ds{};if(prev)prev->GetDesc(&ds);
+ ++s.skipped200;
+ if(!rt || multi || (z && (!prev || ds.StencilEnable || (ds.DepthEnable && (ds.DepthFunc!=D3D11_COMPARISON_ALWAYS || ds.DepthWriteMask)))))return false;
+ D3D11_RENDER_TARGET_VIEW_DESC view{};rt->GetDesc(&view);
+ if(view.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice)return false;
+ ComPtr<ID3D11Resource> res;rt->GetResource(&res);
+ ComPtr<ID3D11Texture2D> tex;if(FAILED(res.As(&tex)))return false;
+ D3D11_TEXTURE2D_DESC t{};tex->GetDesc(&t);
+ if(t.Width!=3840 || t.Height!=2160 || t.SampleDesc.Count!=1 || !s.prepare200())return false;
+ auto raw=rt.Get();
+ c->OMSetRenderTargets(1,&raw,s.stencil200.Get());c->OMSetDepthStencilState(s.test200.Get(),0);
+ issue();
+ c->OMSetRenderTargets(1,&raw,z.Get());c->OMSetDepthStencilState(prev.Get(),ref);
+ --s.skipped200;++s.masked200;return true;
+}
 void STDMETHODCALLTYPE observedDrawIndexed(ID3D11DeviceContext* context, UINT count,
     UINT start, INT base) {
     const auto forward = resolveOriginalDrawIndexed(context);
@@ -7668,6 +7704,7 @@ void STDMETHODCALLTYPE observedDrawIndexed(ID3D11DeviceContext* context, UINT co
     if(immediate && context==edpt_compositor74::state.ctx.Get() && edpt_compositor74::state.surface.tracking)
         edpt_compositor74::state.surface.lamp(context,getFastBoundPsHash(context));
     if(immediate && forward)composeBeforeShipHud97(context);
+    if(immediate && forward && flare200(context,count,1,[&](){forward(context,count,start,base);}))return;
     if (immediate) {
         observeLoadingHologramDraw(context, count, 1u);
     }
@@ -7748,6 +7785,7 @@ void STDMETHODCALLTYPE observedDraw(ID3D11DeviceContext* context, UINT count, UI
     if(immediate && context==edpt_compositor74::state.ctx.Get() && edpt_compositor74::state.surface.tracking)
         edpt_compositor74::state.surface.lamp(context,getFastBoundPsHash(context));
     if(immediate && forward)composeBeforeShipHud97(context);
+    if(immediate && forward && flare200(context,count,1,[&](){forward(context,count,start);}))return;
     if (!immediate || !isHudDrawInterceptWindowActive()) {
         if (forward) {
             const auto stAct = evaluateStationOptDrawGate(context, immediate, false);
@@ -7930,6 +7968,7 @@ void STDMETHODCALLTYPE observedDrawIndexedInstanced(ID3D11DeviceContext* context
         surface166.lamp(context,ps166);
     }
     if(immediate && forward)composeBeforeShipHud97(context);
+    if(immediate && forward && flare200(context,index_count,instance_count,[&](){forward(context,index_count,instance_count,start_index,base_vertex,start_instance);}))return;
     if (immediate && forward && edpt_census::active.load(std::memory_order_relaxed))
         edpt_census::draw(context, index_count, instance_count, start_index, base_vertex, start_instance);
     if (immediate && forward && edpt_geometry::armed.load(std::memory_order_relaxed))
@@ -8208,6 +8247,17 @@ void STDMETHODCALLTYPE observedDrawInstanced(ID3D11DeviceContext* context,
         surface166.lamp(context,ps166);
     }
     if(immediate && forward)composeBeforeShipHud97(context);
+    if(immediate && forward && flare200(context,vertex_count,instance_count,[&](){forward(context,vertex_count,instance_count,start_vertex,start_instance);}))return;
+    // Opt-in comparison only. Avoid the shared flare atlas pixel shader
+    // because it also appears on non-flare draws.
+    auto& dxr195 = edpt_compositor74::state;
+    if (immediate && forward && dxr195.active && dxr195.noFlares195 &&
+        dxr195.resident194() && context == dxr195.ctx.Get() &&
+        edpe::isFlareDrawShape(vertex_count, instance_count) &&
+        edpe::isKnownFlareVsHash(getFastBoundVsHash(context))) {
+        if (++dxr195.hidden195 == 1) edpt_compositor74::log("V195 first native flare suppressed");
+        return;
+    }
     if (immediate && tryBlockBuiltinAntiAliasingDraw(context, vertex_count, instance_count)) {
         return;
     }

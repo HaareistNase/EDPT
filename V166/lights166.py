@@ -17,10 +17,11 @@ if _native_path.exists() and not os.getenv("EDPT_REFERENCE_LIGHTS"):
     _predict.argtypes=[ctypes.c_void_p]*7
     _predict.restype=None
     _native.merge175.restype=_native.subtract175.restype=None
+    _native.samples191.restype=None
     _native.samples173.restype=_native.systems173.restype=_native.hud173.restype=None
 
 SURFACE=796+64
-INPUT=SURFACE+2560*1440*28+8
+INPUT=SURFACE+3840*2160*28+8
 OUTPUT=INPUT+2097152
 HUD=OUTPUT+8388608+4
 SIZE=HUD+259201*4+4
@@ -210,10 +211,26 @@ def decode(raw,views=None):
         records.append(data[keep&np.isfinite(data).all(1)])
     return np.vstack(records) if records else np.empty((0,12),'<f4')
 
+class Compact191:
+    def __init__(self,mem):
+        n=struct.unpack_from('<I',mem,SURFACE)[0]
+        self.mask203=None
+        if n&0x80000000:
+            if (n&0x7fffffff)>3840*2160:raise ValueError('V203 emitter count')
+            self.mask203=np.frombuffer(mem,'<u4',259200,SURFACE+1440004)
+            n=0
+        if n>262144:raise ValueError('V191 emitter count')
+        self.words=np.frombuffer(mem,'<u4',360001+3*n,SURFACE)
+        self.samples=self.words[1:230401].reshape(180,320,4)
+        self.hud=self.words[230401:360001].view('f4').reshape(270,480)
+        self.lights=self.words[360001:].reshape(n,3)
+
 def sectors173(surface,fov):
     rows=np.empty((112*160,5))
-    scale=2*np.tan(np.radians(fov/2))/1440
-    n=_native.sectors173(ctypes.c_void_p(surface.ctypes.data),ctypes.c_double(scale),ctypes.c_void_p(rows.ctypes.data))
+    scale=2*np.tan(np.radians(fov/2))/2160
+    compact=isinstance(surface,Compact191)
+    fn=_native.sectors191 if compact else _native.sectors173
+    n=fn(ctypes.c_void_p((surface.words if compact else surface).ctypes.data),ctypes.c_double(scale),ctypes.c_void_p(rows.ctypes.data))
     if n<0:return emitters(surface,fov)
     z=rows[:n,1].astype('f')
     power=rows[:n,2:]
@@ -229,22 +246,29 @@ def sectors173(surface,fov):
 def emitters(surface,fov):
     # V147 image sectors and logarithmic depth bands, projected pixel area.
     table=np.zeros((49,4),'<f4')
-    if _predict is not None and surface.flags.c_contiguous and surface.shape==(1440,2560,6) and surface.dtype==np.uint32:
-        indices=np.empty(2560*1440,np.int32)
-        idx=indices[:_emitting(surface.ctypes.data,indices.ctypes.data)].astype(np.intp)
+    if isinstance(surface,Compact191):
+        if not len(surface.lights):return table.tobytes()
+        records=surface.lights[np.argsort(surface.lights[:,0],kind='stable')]
+        idx=records[:,0].astype(np.intp)
+        depth=records[:,1].view('f4')
+        code=records[:,2]
     else:
-        idx=np.flatnonzero(surface[:,:,4].ravel())
-    if not len(idx):return table.tobytes()
-    code=surface.reshape(-1,6)[idx,4]
+        if _predict is not None and surface.flags.c_contiguous and surface.shape==(2160,3840,6) and surface.dtype==np.uint32:
+            indices=np.empty(3840*2160,np.int32)
+            idx=indices[:_emitting(surface.ctypes.data,indices.ctypes.data)].astype(np.intp)
+        else:
+            idx=np.flatnonzero(surface[:,:,4].ravel())
+        if not len(idx):return table.tobytes()
+        code=surface.reshape(-1,6)[idx,4]
+        depth=surface.reshape(-1,6)[idx,0].view('f4')
     e=((code[:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,None]
-    depth=surface.reshape(-1,6)[idx,0].view('f4')
     z=.025/np.maximum(depth,1e-8)
     keep=(e.max(1)>.05)&(depth<=1)&(z<50000)
     idx,z,e=idx[keep],z[keep],e[keep]
     if not len(idx):return table.tobytes()
-    y,x=divmod(idx,2560)
-    scale=2*np.tan(np.radians(fov/2))/1440
-    key=(np.floor(np.log2(z)*5).astype('i8')*64+x*16//2560)*64+y*10//1440
+    y,x=divmod(idx,3840)
+    scale=2*np.tan(np.radians(fov/2))/2160
+    key=(np.floor(np.log2(z)*5).astype('i8')*64+x*16//3840)*64+y*10//2160
     _,labels=np.unique(key,return_inverse=True)
     wt=e.mean(1)
     total=np.bincount(labels,weights=wt)
@@ -293,8 +317,8 @@ def instruments(hud,depth,fov):
         table[2+j*2,:3]=power
     return table.tobytes()
 
-_hud_y=((np.arange(270)+.5)*1440/270).astype(int)[:,None]
-_hud_x=((np.arange(480)+.5)*2560/480).astype(int)
+_hud_y=((np.arange(270)+.5)*2160/270).astype(int)[:,None]
+_hud_x=((np.arange(480)+.5)*3840/480).astype(int)
 _lut173=np.nan_to_num((np.arange(2048,dtype='<u2')<<4).view('<f2').astype('f'),nan=0,posinf=0)
 def spill(mem,surface,fov,native=False):
     if not struct.unpack_from('<I',mem,HUD)[0]:return bytes(528)
@@ -312,7 +336,7 @@ def spill(mem,surface,fov,native=False):
     mask=((np.asarray(level,dtype='f')>smooth+9)&(peak>.004))|(peak>.075)
     color=np.zeros(d.shape,'u1')
     color[mask]=np.rint(255*np.clip(d[mask]*9,0,1)**(1/2.2)).astype('u1')
-    depth=surface[_hud_y,_hud_x,0].view('f4')
+    depth=surface.hud if isinstance(surface,Compact191) else surface[_hud_y,_hud_x,0].view('f4')
     return instruments((color,mask),depth,fov)
 
 class Exposure173:
@@ -353,7 +377,9 @@ def samples173(surface,fov):
     dirs,base,e=(np.empty(rgb) for _ in range(3))
     d=np.empty(rgb[:2],'f')
     ptr=ctypes.c_void_p
-    _native.samples173(ptr(surface.ctypes.data),ctypes.c_double(2*np.tan(np.radians(fov/2))/180),
+    compact=isinstance(surface,Compact191)
+    fn=_native.samples191 if compact else _native.samples173
+    fn(ptr((surface.samples if compact else surface).ctypes.data),ctypes.c_double(2*np.tan(np.radians(fov/2))/180),
                        *(ptr(v.ctypes.data) for v in (p,n,dirs,base,e,d)))
     return (p,n),dirs,base,e,d
 
@@ -366,32 +392,75 @@ def systems173(dirs,base,e,d,table):
     if valid.any():table[valid]=np.linalg.solve(lhs[valid],rhs[valid]).transpose(0,2,1)
     return (table*.5).tobytes()
 
+# One bounded entry per operation. Keys contain copies, never shared-memory views.
+# Changing exposure/energy must still run subtraction and the residual fit each frame.
+_cache198={}
+_hits198=set()
+def cached198(name,key,fn,*args):
+    old=_cache198.get(name)
+    if old is not None and old[0]==key:
+        _hits198.add(name)
+        return old[1]
+    result=fn(*args)
+    _cache198[name]=(key,result)
+    return result
+
+def decoded198(raw):
+    views=[0,0]
+    return decode(raw,views),views
+
+def predict198(kind,lights,groups,geometry,e,score,fov,geoKey):
+    if geoKey is None:return predict170(lights,groups,geometry,e,score)
+    # The native predictor reads positions and normals, but no measured radiance.
+    def run():
+        return predict170(lights,groups,geometry,e,score),None if score is None else score.copy()
+    predicted,saved=cached198(kind,(geoKey,fov,lights.tobytes(),score is None),run)
+    if score is not None:score[:]=saved
+    return predicted
+
+def gpu199(surface):
+    return isinstance(surface,Compact191) and os.getenv('EDPT_GPU199')=='1' and os.getenv('EDPT_WORLD_PASSES')=='1'
+
 def prepare(mem,cam,fixture=None,history=None,budget=None):
     if not struct.unpack_from('<I',mem,SURFACE-4)[0]:return 'ohne Gitter'
     size=min(2097148,struct.unpack_from('<I',mem,INPUT)[0])
     raw=fixture if fixture is not None else mem[INPUT+4:INPUT+4+size]
     fov=np.degrees(2*np.arctan(np.linalg.norm(np.frombuffer(cam,'<f4')[4:7])))
-    surface=np.frombuffer(mem,'<u4',2560*1440*6,SURFACE).reshape(1440,2560,6)
+    surface=Compact191(mem) if struct.unpack_from("<I",mem,SURFACE-4)[0]==0x191 else np.frombuffer(mem,'<u4',3840*2160*6,SURFACE).reshape(2160,3840,6)
     # Both jobs read the current shared frame. Join even on failure before release.
     jobs=[]
+    early={}
     try:
         native=history is not None and _predict is not None
-        jobs.append(_pool169.submit(sectors173 if native else emitters,surface,fov))
+        if native and gpu199(surface):jobs.append(_pool169.submit(bytes,784))
+        else:jobs.append(_pool169.submit(sectors173 if native else emitters,surface,fov))
         jobs.append(_pool169.submit(spill,mem,surface,fov,native))
         if native:jobs.append(_pool169.submit(samples173,surface,fov))
         _gain178.clear()
-        views=[0,0]
-        data=decode(raw,views)
+        _hits198.clear()
+        data,views=cached198('D',bytes(raw),decoded198,raw)
         points=data[data[:,11]==0]
         spots=data[data[:,11]>0]
-        jobs.append(_pool169.submit(tiles,points,fov,320/180,native))
-        jobs.append(_pool169.submit(tiles,spots,fov,320/180,native))
-        result=_assemble(mem,surface,points,spots,fov,jobs,history,budget)
+        # Each prediction depends on only its own tile list and the common
+        # samples. Keep subtract170 in strict P,S order for exposure.
+        def begin204(lamps,group,samples,k,key):
+            geometry,dirs,base,e,d=samples.result()
+            score=np.zeros(len(lamps))
+            pred=predict198("PS"[k],lamps,group.result(),geometry,e,score,fov,key)
+            return pred,score
+        for name,lamps in [('T',points),('U',spots)]:
+            # Snapshot before exposure fitting modifies RGB.
+            jobs.append(_pool169.submit(cached198,name,(fov,native,lamps[:,:4].tobytes()),tiles,lamps,fov,320/180,native))
+        if native and budget and len(points)+len(spots)>budget and os.getenv('EDPT_ASYNC204'):
+            key=surface.samples[:,:,:2].tobytes() if isinstance(surface,Compact191) else None
+            for k,lamps in enumerate((points,spots)):
+                if len(lamps):early[k]=_pool169.submit(begin204,lamps,jobs[3+k],jobs[2],k,key)
+        result=_assemble(mem,surface,points,spots,fov,jobs,history,budget,early)
         if os.getenv('EDPT_TRACE178'):
             trace178(mem,raw,cam,data)
-        return result+f' Hauptansicht {views[0]} Nebenansicht verworfen {views[1]}'
+        return result+' Cache198 '+(''.join(sorted(_hits198)) or '-')+f' Hauptansicht {views[0]} Nebenansicht verworfen {views[1]}'
     finally:
-        if jobs:wait(jobs)
+        if jobs:wait(jobs+list(early.values()))
 
 def cone183(spots,fov):
     # Support of a spherical sector against each inward tile plane.
@@ -432,13 +501,16 @@ def restrict182(packed,active,planes=None,npoint=0):
     out=np.column_stack((starts+pad,rank[h.sum(axis=1)]-starts))
     return out.tobytes()+bytes(4*pad)+ids[keep].tobytes()+packed[4608+4*len(ids):]
 
-def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
+def _assemble(mem,surface,points,spots,fov,jobs,history,budget,early):
     native=history is not None and _predict is not None
     if native:
         geometry,dirs,base,e,d=jobs[2].result()
         table=np.zeros((1152,3,4),'<f4')
     else:
-        a=surface[4::8,4::8].copy()
+        if isinstance(surface,Compact191):
+            a=np.zeros((180,320,6),dtype='<u4')
+            a[:,:,[0,1,2,5]]=surface.samples
+        else:a=surface[6::12,6::12].copy()
         d=a[:,:,0].view('f4')
         code=a[:,:,5]
         e=((code[:,:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,:,None]
@@ -478,20 +550,26 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
         # Snapshot positions before exposure fitting modifies RGB. Build only
         # indices concurrently; attach the calibrated records after both fits.
         unscaled=pack175(points,spots,lists,cones)
-        indexJob=_pool169.submit(slices180,unscaled)
-        jobs.append(indexJob)
+        indexJob=None if gpu199(surface) and os.getenv("EDPT_SLICES204") else _pool169.submit(slices180,unscaled)
+        if indexJob:jobs.append(indexJob)
     if not native:geometry=geometry170(fov,d,normals)
     pending=[]
     planes=None
     if limited and len(spots) and not os.getenv("EDPT_REF183"):
-        planes=_pool169.submit(cone183,spots,fov)
+        planes=_pool169.submit(cached198,"C",(fov,spots[:,:4].tobytes(),spots[:,8:].tobytes()),cone183,spots,fov)
         jobs.append(planes)
+    geoKey=None if early else surface.samples[:,:,:2].tobytes() if native and isinstance(surface,Compact191) else None
     scores=[]
     for lights,groups in [(points,lists),(spots,cones)]:
+        if len(scores) in early:
+            pred,score=early[len(scores)].result()
+            scores.append(score)
+            e=subtract170(lights,pred,d,e,base,history,"P" if lights is points else "S")
+            continue
         score=np.zeros(len(lights)) if limited else None
         scores.append(score)
         if len(lights):
-            job=_pool169.submit(predict170,lights,groups,geometry,e,score)
+            job=_pool169.submit(predict198,"P" if lights is points else "S",lights,groups,geometry,e,score,fov,geoKey)
             jobs.append(job)
             pending.append((lights,job))
     for lights,job in pending:
@@ -516,9 +594,10 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
         nspt=budget-npnt
         if native:
             packed=restrict182(pack175(points,spots,lists,cones),active,planes.result() if planes else None,len(points))
-            indexJob=_pool169.submit(slices180,packed)
-            jobs.append(indexJob)
-    fitted=systems173(dirs,base,e,d,table) if native else fit(e)
+            indexJob=None if gpu199(surface) and os.getenv("EDPT_SLICES204") else _pool169.submit(slices180,packed)
+            if indexJob:jobs.append(indexJob)
+    gpuFit=native and gpu199(surface)
+    fitted=bytes(55296) if gpuFit else systems173(dirs,base,e,d,table) if native else fit(e)
     hud=jobs[1].result()
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(jobs[0].result())
@@ -532,16 +611,22 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
     if limited and not native:packed=restrict182(packed,active,planes.result() if planes else None,len(points))
     packet=sources+hud+fitted+packed
     if native:
-        extra=indexJob.result()
+        extra=indexJob.result() if indexJob else None
         if extra:
             struct.pack_into('<I',packet,8,len(packet))
             packet.extend(extra)
         if len(spots):struct.pack_into('<f',packet,12,history.specDelta)
+    if gpuFit:
+        # Keep lamp list offsets unchanged. The worker validates the trailer.
+        struct.pack_into('<I',packet,0,0xF1990001)
+        packet.extend(e.astype('<f4').tobytes())
+        packet.extend(surface.mask203.tobytes() if surface.mask203 is not None else surface.lights[:,0].tobytes())
+        packet.extend(struct.pack('<If',0x80000000|259200 if surface.mask203 is not None else len(surface.lights),2*np.tan(np.radians(fov/2))/2160))
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet
     refs=int(np.frombuffer(packed,'i4',1152)[1::2].sum())
-    return f'Punkte {npnt} Spots {nspt} RohPS {len(points)}+{len(spots)} KachelIDs {refs} Medium {medium} Fernspots {beams} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'
+    return f'Punkte {npnt} Spots {nspt} RohPS {len(points)}+{len(spots)} KachelIDs {refs} Medium {medium} Fernspots {beams} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0]) if not gpuFit else -1} GPU-Licht {int(gpuFit)}'
 
 
 def trace178(mem,raw,cam,data):

@@ -1,3 +1,4 @@
+#include <memory>
 #pragma comment(lib,"d3dcompiler.lib")
 #include <DirectXPackedVector.h>
 #include <windows.h>
@@ -77,9 +78,9 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
  static float4 sunDir;
  static bool broad;
  float depth16(uint i){return 0;}
- struct Fixture{uint Load(uint addr){return addr/4-2560*1440*6;}};
+ struct Fixture{uint Load(uint addr){return addr/4-3840*2160*6;}};
  static Fixture surface16;
- float3 unpack165(uint i){return (broad||i==720*2560+1280)?float3(8,4,2):0;}
+ float3 unpack165(uint i){return (broad||i==1080*3840+1920)?float3(8,4,2):0;}
  float3 radianceAt(float3 d,float r){return 0;}
  )"+source.substr(start,end-start)+R"(
  RWBuffer<float> results:register(u0);
@@ -121,31 +122,6 @@ void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
 }
 
 int main(){
- Continuity101 test;
- for(int i=1;i<=3;i++)assert(!test.decide(true,i));
- assert(test.decide(true,4));
- for(int i=0;i<100;i++){
-  assert(test.decide(false,10+30*i));assert(test.decide(false,20+30*i));
-  assert(test.decide(true,30+30*i));
- }
- assert(!test.decide(false,3100));
- for(int i=0;i<4;i++)assert(test.decide(true,3110+i)==(i==3));
- assert(test.decide(false,3120)&&test.decide(false,3130)&&!test.decide(false,3140));
- for(int i=0;i<10;i++){assert(!test.decide(true,3150+2*i));assert(!test.decide(false,3151+2*i));}
- puts("Continuity PASS");
- State latch;latch.calibrated=latch.prior=true;
- for(int i=1;i<=4;i++)latch.continuity.decide(true,i);
- for(int i=5;i<=4052;i++){
-  latch.identified=false;
-  bool early=(i%4)!=0;
-  bool paired=true;
-  for(int j=0;j<198;j++)assert(latch.begin102(j?false:early||paired,i));
-  latch.continuity.decide(true,i);
- }
- latch.identified=false;assert(!latch.begin102(false,4053));assert(!latch.begin102(true,4053));
- latch.identified=false;assert(!latch.begin102(true,4300));
- puts("Frame latch PASS");
-
  ComPtr<ID3D11Device>d;ComPtr<ID3D11DeviceContext> c;
  assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&c)));
  sky174(d.Get(),c.Get());
@@ -184,25 +160,31 @@ int main(){
  float base[]={.2f,.09f,.04f,1};c->ClearRenderTargetView(rt.Get(),base);
  auto r=rt.Get();c->OMSetRenderTargets(1,&r,nullptr);
  D3D11_VIEWPORT vp{0,0,768,432,0,1};c->RSSetViewports(1,&vp);
- latch.srv=state.srv;
- for(int i=4053;i<8053;i++){
-  latch.identified=false;
-  assert(latch.begin102(false,i));
-  latch.continuity.decide(true,i);
+ s.rw=768;s.rh=432;s.armed=true;
+ s.decide101(false);assert(!s.resident194());
+ s.beforeHud(c.Get(),1,1);assert(!s.applied);
+ s.decide101(true);assert(s.resident194());
+ for(int i=0;i<4096;++i){
+  s.decide101(false);assert(s.resident194() && s.good);
  }
- assert(latch.deferredProof==4000);
- latch.identified=false;assert(!latch.begin102(false,8253));
- puts("Deferred camera PASS");
- s.rw=768;s.rh=432;s.good=s.armed=true;
+ // Lose all pose and mesh evidence, overwrite the target and replay the retained texture.
+ s.armed=true;s.skipped=0;s.identified=false;s.freshFrame=false;
  s.beforeHud(c.Get(),1,1);
- assert(s.calibrated&&!s.applied&&s.seen);
-
- s.armed=true;s.skipped=33;s.panelDraws=6;
+ assert(s.held==1 && s.applied==1);
+ c->CopyResource(read.Get(),scene.Get());
+ D3D11_MAPPED_SUBRESOURCE heldMap{};
+ assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&heldMap)));
+ auto heldRow=(UINT*)((char*)heldMap.pData+410*heldMap.RowPitch);
+ UINT heldSample=heldRow[20];assert(heldSample!=heldRow[0]);
+ c->Unmap(read.Get(),0);
+ c->ClearRenderTargetView(rt.Get(),base);
+ s.armed=true;s.skipped=198;s.freshFrame=true;s.decide101(true);
+ puts("Persistent DXR PASS");
  c->VSSetShader(s.vs.Get(),nullptr,0);c->PSSetShader(s.ps.Get(),nullptr,0);
- composeBeforeShipHud97(c.Get());assert(!s.applied);
+ composeBeforeShipHud97(c.Get());assert(s.applied==1);
  UINT64 vh=0x81216C77F90DEDD6ull,ph=0xA2965EC2ull;
  s.vs->SetPrivateData(kEdpeShaderHashGuid,8,&vh);s.ps->SetPrivateData(kEdpeShaderHashGuid,8,&ph);
- composeBeforeShipHud97(c.Get());composeBeforeShipHud97(c.Get());assert(s.applied==1);
+ composeBeforeShipHud97(c.Get());composeBeforeShipHud97(c.Get());assert(s.applied==2);
 
  ComPtr<ID3D11RenderTargetView> restored;c->OMGetRenderTargets(1,&restored,nullptr);assert(restored.Get()==r);
  ComPtr<ID3D11DeviceContext1> c1;assert(SUCCEEDED(c.As(&c1)));
@@ -214,6 +196,57 @@ int main(){
  printf("sky=%x cockpit=%x HUD=%x\n",row[0],row[20],row[101]);
  assert(row[7]==row[8]&&row[8]==row[20]&&row[0]==0);puts("Opaque frame PASS");
  assert(row[0]!=row[1] && row[50]==row[60] && row[50]!=row[0]);
+ assert(row[20]==heldSample);
  assert(row[0]!=row[20]&&row[20]!=row[101]&&row[101]!=row[0]&&row[20]==row[140]);
- c->Unmap(read.Get(),0);puts("PASS");
+ c->Unmap(read.Get(),0);
+ // A DXR hit must occlude the station, retain nearer depth, and leave the sky alone.
+ D3D11_TEXTURE2D_DESC u198{};u198.Width=3840;u198.Height=2160;
+ u198.ArraySize=u198.MipLevels=u198.SampleDesc.Count=1;
+ u198.Format=DXGI_FORMAT_R8G8B8A8_UNORM;u198.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+ std::vector<UINT> mask198(3840*2160,0x45000000u);
+ mask198[1]=0xff000000u;
+ D3D11_SUBRESOURCE_DATA init198{mask198.data(),3840*4,0};
+ ComPtr<ID3D11Texture2D> hits198,hdr198,z198,stage198;
+ assert(SUCCEEDED(d->CreateTexture2D(&u198,&init198,&hits198)));
+ s.srv.Reset();assert(SUCCEEDED(d->CreateShaderResourceView(hits198.Get(),nullptr,&s.srv)));
+ u198.Format=DXGI_FORMAT_R11G11B10_FLOAT;u198.BindFlags=D3D11_BIND_RENDER_TARGET;
+ assert(SUCCEEDED(d->CreateTexture2D(&u198,nullptr,&hdr198)));
+ ComPtr<ID3D11RenderTargetView> target198;
+ assert(SUCCEEDED(d->CreateRenderTargetView(hdr198.Get(),nullptr,&target198)));
+ u198.Format=DXGI_FORMAT_R32_TYPELESS;u198.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+ assert(SUCCEEDED(d->CreateTexture2D(&u198,nullptr,&z198)));
+ D3D11_DEPTH_STENCIL_VIEW_DESC dv198{};dv198.Format=DXGI_FORMAT_D32_FLOAT;dv198.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+ s.surface.gameZ197.Reset();
+ assert(SUCCEEDED(d->CreateDepthStencilView(z198.Get(),&dv198,&s.surface.gameZ197)));
+ u198.BindFlags=0;u198.Usage=D3D11_USAGE_STAGING;u198.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+ assert(SUCCEEDED(d->CreateTexture2D(&u198,nullptr,&stage198)));
+ vp.Width=3840;vp.Height=2160;c->RSSetViewports(1,&vp);
+ c->OMSetRenderTargets(1,target198.GetAddressOf(),nullptr);
+ for(float old198:{.001f,.25f}){
+  c->ClearDepthStencilView(s.surface.gameZ197.Get(),D3D11_CLEAR_DEPTH,old198,0);
+  s.armed=true;s.beforeHud(c.Get(),1,1);
+  c->CopyResource(stage198.Get(),z198.Get());
+  D3D11_MAPPED_SUBRESOURCE mapped198{};
+  assert(SUCCEEDED(c->Map(stage198.Get(),0,D3D11_MAP_READ,0,&mapped198)));
+  auto z=static_cast<float*>(mapped198.pData);
+  assert(z[2]==old198 && fabsf(z[1]-(old198>.1f?old198:.1f))<.00001f);
+  c->Unmap(stage198.Get(),0);
+ }
+ puts("V198 reverse depth PASS");
+ assert(s.prepare200());
+ ComPtr<ID3D11Resource> private200;
+ s.stencil200->GetResource(&private200);
+ u198.Format=DXGI_FORMAT_R24G8_TYPELESS;
+ ComPtr<ID3D11Texture2D> check200;
+ assert(SUCCEEDED(d->CreateTexture2D(&u198,nullptr,&check200)));
+ c->CopyResource(check200.Get(),private200.Get());
+ D3D11_MAPPED_SUBRESOURCE sample200{};
+ assert(SUCCEEDED(c->Map(check200.Get(),0,D3D11_MAP_READ,0,&sample200)));
+ auto tags200=static_cast<UINT*>(sample200.pData);
+ assert((tags200[1]>>24)==1 && (tags200[2]>>24)==0 && (tags200[0]>>24)==1);
+ c->Unmap(check200.Get(),0);
+ s.report200();assert(!s.prepared200);
+ edpt_compositor74::Surface160 capture200;
+ assert(capture200.init(d.Get()));
+ puts("V200 stencil and pack shader PASS");puts("PASS");
 }

@@ -57,7 +57,7 @@ bool material150(float3 p,float3 face,float3 d,inout Mat m,inout float3 n){
 float2 pairUV(uint3 at,float3 w){
  return w.x*asfloat(decoded.Load2(at.x))+w.y*asfloat(decoded.Load2(at.y))+w.z*asfloat(decoded.Load2(at.z));
 }
-Mat evaluate(uint table,float2 uv,float2 detail,float2 mask){
+Mat evaluate(uint table,float2 uv,float2 detail,float2 mask,bool coarse199=false){
  Mat m=(Mat)0;m.alpha=1;m.rid=decoded.Load(table+4);
  uint kind=decoded.Load(table);
  float4 t=sampleMap(table,2,uv);
@@ -76,17 +76,17 @@ Mat evaluate(uint table,float2 uv,float2 detail,float2 mask){
      float scalar=sampleMap(table,3,duv).r;
      t.a=saturate(t.a*gains.x+scalar*gains.y);
      t.rgb=saturate(lerp(t.rgb,t.rgb*gains.z,scalar));
-     m.extra=sampleMap(table,4,duv).rg*2.007874-.999985;
+     if(!coarse199)m.extra=sampleMap(table,4,duv).rg*2.007874-.999985;
    }
    m.diffuse=t.rgb*(1-metal);m.f0=lerp(.04,t.rgb,metal);
    m.r=max(.001,t.a);
-   m.xy=sampleMap(table,1,uv).rg;
+   if(!coarse199)m.xy=sampleMap(table,1,uv).rg;
  }else if(kind==2){
    float4 d=sampleMap(table,1,detail);
    float q=saturate(saturate(d.r*.422317207)*sampleMap(table,0,uv).r);
    m.f0=lerp(saturate(t.rgb*(4-3*d.b)),.04,q);
    m.r=max(.001,lerp(saturate(t.a+.5*(d.b-.5)),.9,q));
-   m.xy=sampleMap(table,3,uv).rg;
+   if(!coarse199)m.xy=sampleMap(table,3,uv).rg;
  }else{
    float4 d=sampleMap(table,9,detail),alt=sampleMap(table,4,uv);
    float2 b=sampleMap(table,3,uv).ga;
@@ -102,7 +102,7 @@ Mat evaluate(uint table,float2 uv,float2 detail,float2 mask){
    m.diffuse=lerp(B*(1-k),float3(.031446539,.02913644,.027491),q);
    m.f0=lerp(lerp(.04,B,k),.04,q);
    m.r=max(.001,lerp(R,.9,q));
-   m.xy=sampleMap(table,1,detail).rg;
+   if(!coarse199)m.xy=sampleMap(table,1,detail).rg;
  }
  m.xy=m.xy*2.007874-.999985;
  return m;
@@ -146,11 +146,11 @@ float3 instrument166(float3 p){
  float2 clip=float2(dot(ax.xyz,rel)/dot(ax.xyz,ax.xyz),dot(ay.xyz,rel)/dot(ay.xyz,ay.xyz))/z;
  float2 uv=clip*float2(.5,-.5)+.5;
  if(any(uv<0)||any(uv>=1))return 0;
- uint2 px=uint2(uv*float2(2560,1440));
- uint i=px.y*2560+px.x;
+ uint2 px=uint2(uv*float2(3840,2160));
+ uint i=px.y*3840+px.x;
  float depth=depth16(i);
  if(depth>0 && depth+.035<z)return 0;
- return unpack165(surface16.Load(2560*1440*24+i*4));
+ return unpack165(surface16.Load(3840*2160*24+i*4));
 }
 float3 radianceAt(float3 d,float roughness);
 // Directional background from the current HDR capture. Never project a
@@ -164,10 +164,10 @@ float3 reflectedSky174(int2 px,float3 center,float rough){
  float support=0,valid=0;
  [unroll]for(int j=0;j<4;j++){
   int2 tap=px+int2(j==0?radius:j==1?-radius:0,j==2?radius:j==3?-radius:0);
-  if(any(tap<0)||any(tap>=int2(2560,1440)))continue;
-  uint at=tap.y*2560+tap.x;
+  if(any(tap<0)||any(tap>=int2(3840,2160)))continue;
+  uint at=tap.y*3840+tap.x;
   if(depth16(at)!=0)continue;
-  float3 c=unpack165(surface16.Load(2560*1440*24+at*4));
+  float3 c=unpack165(surface16.Load(3840*2160*24+at*4));
   support+=saturate(4*max(c.r,max(c.g,c.b))/peak);
   valid+=1;
  }
@@ -179,10 +179,10 @@ float3 sky166C(float3 d,float rough,bool secondary){
  if((mode&256) && z>.00001){
   float2 uv=.5+float2(.5,-.5)*float2(dot(d,ax.xyz)/dot(ax.xyz,ax.xyz),dot(d,ay.xyz)/dot(ay.xyz,ay.xyz))/z;
   if(all(uv>=0)&&all(uv<1)){
-   uint2 px=uint2(uv*float2(2560,1440));
-   uint i=px.y*2560+px.x;
+   uint2 px=uint2(uv*float2(3840,2160));
+   uint i=px.y*3840+px.x;
    if(depth16(i)==0){
-    float3 c=unpack165(surface16.Load(2560*1440*24+i*4));
+    float3 c=unpack165(surface16.Load(3840*2160*24+i*4));
     if(secondary)return reflectedSky174(int2(px),c,rough);
     return c;
    }
@@ -190,7 +190,7 @@ float3 sky166C(float3 d,float rough,bool secondary){
  }
  return radianceAt(d,rough);
 }
-bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n,out uint id,out float3 face,out Mat m,out float3 glow,bool shading,out float trans){
+bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n,out uint id,out float3 face,out Mat m,out float3 glow,bool shading,out float trans,bool coarse199=false){
  m=(Mat)0;glow=0;trans=1;p=n=face=0;id=0;
  [loop] for(uint depth=0;depth<8 && startT<endT;depth++){
   RayDesc ray={o,startT,d,endT};
@@ -199,10 +199,10 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
   while(q.Proceed()){}
   if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return false;
   uint inst=q.CommittedInstanceIndex(),table=4096+256*inst;
-  if(inst==33){
+  if(inst>=33){
    if(!shading)return true;
    float3 emission16;
-   hit16(q.CommittedPrimitiveIndex(),q.CommittedTriangleBarycentrics(),d,m,n,face,emission16);
+   hit16(q.CommittedPrimitiveIndex()+2*q.CommittedInstanceID(),o+q.CommittedRayT()*d,d,m,n,face,emission16);
    p=o+q.CommittedRayT()*d;glow+=trans*max(emission16,instrument166(p));id=1;return true;
   }
   bool panel=decoded.Load(table)==4;
@@ -211,7 +211,7 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
   uint3 ids=vertices.Load3(base+8+12*vertices.Load(base)+q.CommittedPrimitiveIndex()*12);
   uint3 at=decoded.Load(4*inst)+ids*60;
   float2 b=q.CommittedTriangleBarycentrics();float3 w=float3(1-b.x-b.y,b);
-  m=evaluate(table,pairUV(at+36,w),pairUV(at+44,w),pairUV(at+52,w));
+  m=evaluate(table,pairUV(at+36,w),pairUV(at+44,w),pairUV(at+52,w),coarse199);
   if(panel){
    glow+=trans*m.E;trans*=1-m.alpha;
    startT=q.CommittedRayT()+.00001;
@@ -225,6 +225,9 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
   face=normalize(cross(asfloat(vertices.Load3(ix.y))-a,asfloat(vertices.Load3(ix.z))-a));
   if(dot(face,d)>0)face=-face;
   n=face;
+  // Preserve all primary/glossy maps. Later diffuse rays use the oriented
+  // geometric normal and keep the original albedo, opacity and radiance.
+  if(coarse199)return true;
   float3 N=w.x*asfloat(decoded.Load3(at.x+12))+w.y*asfloat(decoded.Load3(at.y+12))+w.z*asfloat(decoded.Load3(at.z+12));
   float3 T=w.x*asfloat(decoded.Load3(at.x+24))+w.y*asfloat(decoded.Load3(at.y+24))+w.z*asfloat(decoded.Load3(at.z+24));
   if(dot(N,N)>1e-8){
@@ -259,7 +262,7 @@ float shadow168(float3 o,float3 d,float startT,float endT){
  while(query.Proceed()){}
  if(query.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return 1;
  uint inst=query.CommittedInstanceIndex();
- if(inst==33 || decoded.Load(4096+256*inst)!=4)return 0;
+ if(inst>=33 || decoded.Load(4096+256*inst)!=4)return 0;
  float3 p,n,face,glow;uint id;Mat m;float tr;
  return segment(o,d,startT,endT,p,n,id,face,m,glow,false,tr)?0:tr;
 }
@@ -367,6 +370,9 @@ float contact98(float3 p,float3 n,float3 face,inout uint rng){
 }
 #include "station166.hlsli"
 float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint rng,inout uint flags){
+#if OMIT202 == 6
+ return 0;
+#endif
  float3 sum=0,weight=1;
  [loop] for(uint j=0;j<depth;j++){
    float nv=max(.0001,dot(n,v));
@@ -374,6 +380,11 @@ float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint
    float spec=high93(F),diff=high93((1-F)*m.diffuse);
    float prob=diff<=1e-6?1:clamp(spec/(diff+spec),.08,.92);
    bool glossyLobe=rand93(rng)<prob;
+#if OMIT202 == 4
+   if(!j && !glossyLobe)break;
+#elif OMIT202 == 5
+   if(!j && glossyLobe)break;
+#endif
    float u=rand93(rng),phi=6.283185307*rand93(rng);
    float3 t=normalize(cross(abs(n.z)<.9?float3(0,0,1):float3(0,1,0),n));
    float3 r=t*cos(phi)+cross(n,t)*sin(phi);
@@ -405,7 +416,7 @@ float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint
    }
    float3 x,y,f,e; Mat b;uint id;float tr;
    float bias166=m.rid?.0001:max(.0001,.001*length(p-eye166()));
-   bool hit=segment(p+face*bias166,d,bias166*.5,span*6,x,y,id,f,b,e,true,tr);
+   bool hit=segment(p+face*bias166,d,bias166*.5,span*6,x,y,id,f,b,e,true,tr,j>=1 && !glossyLobe && (mode&16777216));
    if(!hit){
      sum+=weight*e;
      if(opts()&1048576)sum+=weight*tr*sky166C(d,glossyLobe?m.r*.45:1.,true);
@@ -446,24 +457,38 @@ void half4store(uint off,float4 val){
  uint4 q=f32tof16(clamp(val,-65000,65000));pixels.Store2(off,q.xz|(q.yw<<16));
 }
 
-// The camera HDR plane includes world labels but no separate UI alpha.
-// Accept thin amber strokes, rejecting broad lit surfaces and yellow signs.
-float amber185(int2 xy){
- xy=clamp(xy,0,int2(2559,1439));
- float3 h=unpack165(surface16.Load(24*A+4*(xy.y*2560+xy.x)));
- return max(0,min(h.r-h.g,4*(h.g-h.b)));
-}
-bool stroke185(uint index){
- int2 xy=int2(index%2560,index/2560);
- float3 h=unpack165(surface16.Load(24*A+4*index));
- if(h.r<.32 || h.g<.095*h.r || h.g>.61*h.r || h.b>.44*h.g)return false;
- float threshold=.68*min(h.r-h.g,4*(h.g-h.b));
- return max(amber185(xy-int2(3,0)),amber185(xy+int2(3,0)))<threshold ||
-        max(amber185(xy-int2(0,3)),amber185(xy+int2(0,3)))<threshold;
-}
 [numthreads(8,8,1)]
 void main(uint3 k:SV_DispatchThreadID){
 
+ // Compare the same effective depth used by build16, including material validity.
+ if((mode&65536) && !(mode&64)){
+  uint flags=W16*H16*76;
+  // Dense BLAS material IDs use the legacy comparison plane.
+  uint plane=(mode&262144)?flags+256:W16*H16*72;
+  if(mode&1){pixels.Store(flags+4*(8*k.y+k.x),0);return;}
+  uint i=k.y*W16+k.x;
+  uint prev188=pixels.Load(plane+4*i),cur188=asuint(depth16(i));
+  pixels.Store(plane+4*i,cur188);
+  if(mode&8388608){
+   // Notify every tile sharing a corner with this depth sample.
+   if(cur188!=prev188){
+    uint2 lo=uint2(max(0,int2(k.xy)-1))/uint2(960,720);
+    uint2 hi=min(k.xy+1,uint2(3839,2159))/uint2(960,720);
+    for(uint y=lo.y;y<=hi.y;y++)for(uint x=lo.x;x<=hi.x;x++)
+     pixels.InterlockedOr(flags+64+4*(y*4+x),1);
+   }
+   return;
+  }
+  uint change188=WaveActiveBitOr(prev188==cur188?0u:((prev188==0||cur188==0)?2u:1u));
+  // Low two bits are flags. Count visibility transitions in the upper bits.
+  uint flips189=WaveActiveCountBits((prev188==0)!=(cur188==0));
+  if(WaveIsFirstLane() && change188){
+   uint bucket189=flags+4*((i/8)%64);
+   pixels.InterlockedOr(bucket189,change188);
+   if(flips189)pixels.InterlockedAdd(bucket189,4*flips189);
+  }
+  return;
+ }
  if(mode&64){build16(k.xy);return;}
  if(mode&32){
   uint i=k.y*3840+k.x;
@@ -482,13 +507,13 @@ void main(uint3 k:SV_DispatchThreadID){
   uint label=0; float start=rcp(nearH.w);
 #ifdef SINGLE172
   // count167 only consumes every 31st tag. Replay keeps all IDs.
-  if(!(mode&1024) || i%31==0){
+  if(!(mode&1024)){
 #endif
   [loop]for(uint j=0;j<8;j++){
    RayDesc ray={eye,start,dir,100100.};RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
    q.TraceRayInline(scene,0,255,ray);while(q.Proceed()){}
    if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)break;
-   if(q.CommittedInstanceIndex()==33){label=69;break;}
+   if(q.CommittedInstanceIndex()>=33){label=69;break;}
    uint table=4096+256*q.CommittedInstanceIndex();
    if(decoded.Load(table)!=4){
     label=1|(decoded.Load(table+4)<<1);
@@ -499,12 +524,14 @@ void main(uint3 k:SV_DispatchThreadID){
 #ifdef SINGLE172
   }
 #endif
-  // [60*A,64*A) is outside the RR guides, output and telemetry.
-  // Replace all RGB channels after reconstruction, independent of scene light.
-  if(mode&256){
-   uint2 uv185=(k.xy*2+1)/3;
-   if(pixels.Load(60*A+4*(uv185.y*2560+uv185.x)))c=float3(5.5,.98,.002);
+#ifdef SINGLE172
+  if(mode&1024){
+   uint2 xy198=(k.xy*2+1)/3;
+   label=pixels.Load(60*A+4*(xy198.y*2560+xy198.x));
+   // Live counts reuse primary hit classes. Offline verification keeps precise IDs.
+   if(i%31==0 && label>=128)label=3;
   }
+#endif
   uint3 rgb=round(255*sqrt(saturate(c/(1+c))));
   pixels.Store(i*4,rgb.x|(rgb.y<<8)|(rgb.z<<16)|(label<<24));return;
  }
@@ -515,6 +542,9 @@ void main(uint3 k:SV_DispatchThreadID){
  k.xy=uint2((group181/2880)*128+(group181%16)*8,((group181%2880)/16)*8)+(k.xy&7);
 #endif
  uint index=k.y*2560+k.x;
+#ifdef SINGLE172
+ savedDI204=0;uint4 cb204=0;index199=index;save199=0;salt200=index;
+#endif
  float3 base178=0,indirect178=0,diff178=0;
  uint depth=opts()&15;
  uint scramble=hash93(index^hash93((opts()>>4)&511u));
@@ -583,12 +613,20 @@ void main(uint3 k:SV_DispatchThreadID){
   if(mode&256){
    // Static cockpit uses calibrated local spill. Dynamic materials use the residual probe.
    if(!albedo.rid){
+#if OMIT202 == 2
+    rng+=13u*0x9e3779b9u; // same random sequence after skipping the AO rays
+#else
     access=access166(p,n,rng);
+#endif
     c=access*ambient166(albedo,view166(p-eye166()),view166(n));
    }
    else if(!fitted)c=.035*albedo.diffuse;
   }else c+=max(0,fill164)*(fitted?.18:.65);
+#if OMIT202 == 2
+  if(depth&&albedo.rid)rng+=2u*0x9e3779b9u;
+#else
   if(depth&&albedo.rid)c*=contact98(p,n,face,rng);
+#endif
   glow*=profileMode==2?asfloat(decoded.Load(addr+8)):1;
   if((albedo.rid||distance(p,o)<4)&&(opts()&524288))c+=localLighting(p,n,face,-d,albedo);
   if(!depth&&(opts()&1048576)&&(opts()&16384))c+=environment(p,n,face,-d,albedo);
@@ -610,7 +648,18 @@ void main(uint3 k:SV_DispatchThreadID){
   base178=c;
 #ifdef SINGLE172
   if(depth){
-   float3 bounce172=access*lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth,rng,flags);
+   bool reuse204=false;
+   float3 bounce172=0;
+   float3 receiver204=view166(p-eye166());
+   bool world204=(mode&0x20000000u) && !albedo.rid && receiver204.z>4;
+   if(world204 && (mode&2097152) && padding && !(mode&20) && (((k.x>>3)+(k.y>>3)+(mode>>1))&1)){
+    uint4 h=pixels.Load4(history204(index,3-((mode>>1)&1)));
+    reuse204=match204(h,receiver204,n);
+    if(reuse204)specDistance=f16tof32(h.y>>16);
+    if(reuse204)bounce172=float3(f16tof32(h.x),f16tof32(h.x>>16),f16tof32(h.y));
+   }
+   uint depth204=((mode&0x80000000u) && !albedo.rid && receiver204.z>10)?min(depth,2u):depth;
+   [branch]if(!reuse204)bounce172=access*lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth204,rng,flags);
    // One path can land directly on an HDR lamp. Compress only the
    // outlier tail of indirect cockpit radiance before reconstruction.
    if((mode&512) && (albedo.rid || distance(p,o)<4)){
@@ -621,6 +670,10 @@ void main(uint3 k:SV_DispatchThreadID){
      float excess=peak-knee;
      bounce172*=(knee+knee*(excess/peak))/peak;
     }
+   }
+   if(world204 && !reuse204 && all(isfinite(bounce172))){
+    uint3 b=f32tof16(clamp(bounce172,0,65504));
+    cb204=uint4(b.x|(b.y<<16),b.z|(f32tof16(clamp(specDistance,0,65504))<<16),asuint(receiver204.z),norm204(n));
    }
    c+=bounce172;
   }
@@ -635,7 +688,9 @@ void main(uint3 k:SV_DispatchThreadID){
    float3 light178=station166(albedo,p,n,-d,true,face);
    diff178=light178-gloss177;
    c+=light178;
+#if OMIT202 != 1
    c=medium166(index,view166(p-eye166()),c);
+#endif
   }
   if(any(glow>0))flags|=16;
 
@@ -656,11 +711,9 @@ void main(uint3 k:SV_DispatchThreadID){
  // The pre-HUD radiance plane also contains additive world labels on
  // non-empty depth. Recover bright amber/yellow emission on distant hits
  // only. Never feed these camera-facing annotations into indirect rays.
- bool marker185=false;
- if((mode&256) && (!hit || (z>10 && !albedo.rid)))marker185=stroke185(index);
- if(mode&256)pixels.Store(60*A+4*index,marker185?1u:0u);
- if(hit && (mode&256) && z>10 && !albedo.rid && !marker185){
-  float3 hdr=unpack165(surface16.Load(2560*1440*24+index*4));
+ if(hit && (mode&256) && z>10 && !albedo.rid){
+  uint2 sample187=uint2(clamp((float2(k.xy)+.5+jitter)*1.5,0,float2(3839,2159)));
+  float3 hdr=unpack165(surface16.Load(W16*H16*24+(sample187.y*W16+sample187.x)*4));
   float warm=smoothstep(.12,.28,hdr.g/max(.0001,hdr.r))*
              smoothstep(.5,.85,hdr.r/max(.0001,hdr.g))*
              (1-smoothstep(.15,.5,hdr.b/max(.0001,hdr.g)));
@@ -691,5 +744,11 @@ void main(uint3 k:SV_DispatchThreadID){
  half4store(32*A+8*index,float4(hit?albedo.diffuse:0,1));
  half4store(40*A+8*index,float4(hit?schlick(albedo.f0,saturate(dot(n,-d))):0,1));
  half4store(48*A+8*index,float4(hit?n:float3(0,0,1),hit?albedo.r:1));
+#ifdef SINGLE172
+ if(mode&0x10000000u)pixels.Store4(history204(index,(mode>>1)&1),savedDI204);
+ if(mode&0x20000000u)pixels.Store4(history204(index,2+((mode>>1)&1)),cb204);
+ if(mode&1048576)pixels.Store4(addr199(index,(mode>>1)&1),save199);
+#endif
+ if(mode&512)pixels.Store(60*A+4*index,(hit && albedo.rid && z>0)?128u+uint(round(127*saturate(.25/z))):(hit && id==1?69u:0u));
  pixels.Store(56*A+4*index,asuint(specDistance));
 }

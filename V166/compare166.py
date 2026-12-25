@@ -32,7 +32,7 @@ def compare():
     mem=bytearray(l.SIZE)
     struct.pack_into('<I',mem,l.SURFACE-4,356)
     surface=Path('verify/surface.bin').read_bytes()
-    assert len(surface)==2560*1440*28
+    assert len(surface)==3840*2160*28
     mem[l.SURFACE:l.SURFACE+len(surface)]=surface
     volumes=Path('verify/volumes.bin').read_bytes()
     # Replay an otherwise valid b2 and light batch with an auxiliary viewport.

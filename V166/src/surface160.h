@@ -1,10 +1,19 @@
 struct Surface160 {
- ComPtr<ID3D11ComputeShader> cs;
- ComPtr<ID3D11Texture2D> gpu,read,link164,tiny;
+ ComPtr<ID3D11ComputeShader> cs,cs203;
+ bool mask203=false;
+ static constexpr UINT words203=360001+3840*2160/32;
+ ComPtr<ID3D11UnorderedAccessView> sharedView198;
+ bool directWrite198=false,logged198=false;
+ ComPtr<ID3D11Texture2D> gpu,read,link164;
+ // Packet in uints: count, 320x180 material probes, HUD depth, emitter triples.
+ static constexpr UINT first191=1+320*180*4+480*270,capacity191=262144;
+ ComPtr<ID3D11Buffer> packet191,stage191;
+ ComPtr<ID3D11UnorderedAccessView> out191,counter200;
  ComPtr<ID3D11UnorderedAccessView> uav;
  ComPtr<ID3D11Texture2D> copies[5];
  bool queued=false,tracking=false;
  UINT snapshots=0;
+ ComPtr<ID3D11DepthStencilView> gameZ197;
  ComPtr<ID3D11Texture2D> sources[5];
  ComPtr<ID3D11ShaderResourceView> views[5];
  ComPtr<ID3D11Texture2D> lightSource,lightCopy[2];
@@ -47,6 +56,7 @@ struct Surface160 {
  void reset(){
   volumeCount=volumeBytes=0;hudTarget166.Reset();
   measuring=measured=false;lightSource.Reset();
+  gameZ197.Reset();
   queued=tracking=false;snapshots=0;
   for(auto& t:sources)t.Reset();
  }
@@ -83,43 +93,69 @@ uint hdr165(float3 v){
  uint3 m=min(511u,(uint3)round(v*exp2(24.-float(exponent))));
  return m.x|(m.y<<9)|(m.z<<18)|(exponent<<27);
 }
+RWBuffer<uint> compact191:register(u1);
 RWTexture2D<uint4> result:register(u0);
 void store164(uint2 p,uint v){result[p]=(v>>uint4(0,8,16,24))&255;}
 uint pack3(float3 x,uint bits){
  uint3 c=round(saturate(x)*((1u<<bits)-1));
  return c.x|(c.y<<bits)|(c.z<<(2*bits));
 }
-[numthreads(8,8,1)]
-void main(uint3 id:SV_DispatchThreadID){
+// Six words per pixel, transposed into contiguous UAV writes. 64 divides
+// both the input scanline and the 2560-record transport row.
+groupshared uint row200[384],bits203[2];
+[numthreads(64,1,1)]
+void main(uint3 id:SV_DispatchThreadID,uint lane:SV_GroupIndex){
  uint w,h;depth.GetDimensions(w,h);
- float2 uv=(id.xy+.5)*float2(w/2560.,h/1440.);
- int3 px=int3(uv,0);
- float z=depth.Load(px);
- float4 n=normal.Load(px);
- float2 loc=uv-.5,f=frac(loc);
- float3 skySum=0;float sum=0,zsum=0;float3 al=0,sp=0,em=0,energy=0,nr=0;
- [unroll]for(int k=0;k<4;k++){
-  int2 off=int2(k&1,k>>1);
-  int3 q=int3(clamp(int2(floor(loc))+off,0,int2(w-1,h-1)),0);
-  float4 nq=normal.Load(q);
-  if(abs(depth.Load(q)-z)>z*.004||length(nq.yz-n.yz)>.12)continue;
-  float wt=(off.x?f.x:1-f.x)*(off.y?f.y:1-f.y);
-  skySum+=wt*radiance.Load(q);
-  sum+=wt;zsum+=wt*depth.Load(q);al+=wt*base.Load(q).rgb;sp+=wt*spec.Load(q).rgb;
-  nr+=wt*nq.rgb;em+=wt*emit.Load(q).rgb;
-  energy+=wt*max(0,afterLight.Load(q).rgb-beforeLight.Load(q).rgb);
+ // Six RGBA8 words per sample, 2560 records per transport row.
+ // The seventh word lives in a separate HDR plane after 3240 rows.
+ uint ri=id.y*3840+id.x;
+ uint2 pos=uint2(((ri-lane)%2560)*6,ri/2560);
+ int3 px=int3(min(uint2(w-1,h-1),uint2((id.xy+.5)*float2(w/3840.,h/2160.))),0);
+ float z187=depth.Load(px);
+ float3 nr=normal.Load(px).rgb,al=base.Load(px).rgb,sp=spec.Load(px).rgb;
+ float3 em=emit.Load(px).rgb,energy=max(0,afterLight.Load(px).rgb-beforeLight.Load(px).rgb);
+ store164(uint2(ri%15360,3240+ri/15360),hdr165(radiance.Load(px)));
+#ifdef MASK203
+ if(lane<2)bits203[lane]=0;
+#endif
+ uint b200=lane*6;
+ row200[b200]=asuint(z187);
+ row200[b200+1]=pack3(nr,10);
+ row200[b200+2]=pack3(al,8);
+ row200[b200+3]=pack3(sp,8);
+ uint e191=hdr165(em),energy191=hdr165(energy);
+ row200[b200+4]=e191;row200[b200+5]=energy191;
+ GroupMemoryBarrierWithGroupSync();
+ [unroll]for(uint word=0;word<6;++word){
+  uint offset=lane+64*word;
+  store164(pos+uint2(offset,0),row200[offset]);
  }
- sum=max(sum,.001);
- uint2 pos=uint2(id.x*6,id.y);
- // Separate RGB9E5 environment/instrument plane, never part of the depth grid.
- uint ri=id.y*2560+id.x;
- store164(uint2(ri%15360,1440+ri/15360),hdr165(z>0?radiance.Load(px):skySum/sum));
- store164(pos,asuint(zsum/sum));
- store164(pos+uint2(1,0),pack3(nr/sum,10));
- store164(pos+uint2(2,0),pack3(al/sum,8));
- store164(pos+uint2(3,0),pack3(sp/sum,8));
- store164(pos+uint2(4,0),hdr165(em/sum));
- store164(pos+uint2(5,0),hdr165(energy/sum));
+ if(all(id.xy%12==6)){
+  uint j=1+4*((id.y/12)*320+id.x/12);
+  compact191[j]=asuint(z187);compact191[j+1]=pack3(nr,10);
+  compact191[j+2]=pack3(al,8);compact191[j+3]=energy191;
+ }
+ if(all(id.xy%8==4))compact191[230401+(id.y/8)*480+id.x/8]=asuint(z187);
+ // Conservative prefilter. The original CPU tests still decide inclusion.
+ uint peak191=max(e191&511u,max((e191>>9)&511u,(e191>>18)&511u));
+ if(z187>4e-7 && z187<=1 && peak191*exp2(float(e191>>27)-24.)>.049){
+#ifdef MASK203
+  InterlockedOr(bits203[lane/32],1u<<(lane%32));
+ }
+ GroupMemoryBarrierWithGroupSync();
+ if(lane<2){
+  uint mask=bits203[lane];
+  compact191[360001+ri/32+lane]=mask;
+  if(mask)InterlockedAdd(compact191[0],countbits(mask));
+#else
+  uint slot191;
+  InterlockedAdd(compact191[0],1,slot191);
+  if(slot191<262144){
+   uint j=360001+3*slot191;
+   compact191[j]=ri;compact191[j+1]=asuint(z187);compact191[j+2]=e191;
+  }
+#endif
+ }
 })";
   auto lib=GetModuleHandleW(L"d3dcompiler_47.dll");if(!lib)return false;
   auto compile=reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(lib,"D3DCompile"));
@@ -127,15 +163,29 @@ void main(uint3 id:SV_DispatchThreadID){
   if(!compile||FAILED(compile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,&b,&err))){
    if(err)log((const char*)err->GetBufferPointer());return false;
   }
-  D3D11_TEXTURE2D_DESC bd{};bd.Width=15360;bd.Height=1680;
+  D3D_SHADER_MACRO defs203[]={{"MASK203","1"},{nullptr,nullptr}};
+  ComPtr<ID3DBlob> masked203;
+  if(FAILED(compile(code,sizeof(code)-1,nullptr,defs203,nullptr,"main","cs_5_0",0,0,&masked203,nullptr)) ||
+     FAILED(dev->CreateComputeShader(masked203->GetBufferPointer(),masked203->GetBufferSize(),nullptr,&cs203)))return false;
+  D3D11_TEXTURE2D_DESC bd{};bd.Width=15360;bd.Height=3780;
   bd.MipLevels=bd.ArraySize=bd.SampleDesc.Count=1;bd.Format=DXGI_FORMAT_R8G8B8A8_UINT;
   bd.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
   if(FAILED(dev->CreateTexture2D(&bd,nullptr,&gpu)))return false;
   if(FAILED(dev->CreateUnorderedAccessView(gpu.Get(),nullptr,&uav)))return false;
   bd.BindFlags=0;bd.Usage=D3D11_USAGE_STAGING;bd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
   if(FAILED(dev->CreateTexture2D(&bd,nullptr,&read)))return false;
-  bd.Width=bd.Height=1;
-  if(FAILED(dev->CreateTexture2D(&bd,nullptr,&tiny)))return false;
+  D3D11_BUFFER_DESC extra{};
+  extra.ByteWidth=4*(first191+3*capacity191);extra.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
+  D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
+  view.Format=DXGI_FORMAT_R32_UINT;view.ViewDimension=D3D11_UAV_DIMENSION_BUFFER;
+  view.Buffer.NumElements=extra.ByteWidth/4;
+  if(FAILED(dev->CreateBuffer(&extra,nullptr,&packet191)) ||
+     FAILED(dev->CreateUnorderedAccessView(packet191.Get(),&view,&out191)))return false;
+  // Every fixed entry and every emitted record is overwritten by capture.
+  view.Buffer.NumElements=1;
+  if(FAILED(dev->CreateUnorderedAccessView(packet191.Get(),&view,&counter200)))return false;
+  extra.BindFlags=0;extra.Usage=D3D11_USAGE_STAGING;extra.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+  if(FAILED(dev->CreateBuffer(&extra,nullptr,&stage191)))return false;
   return SUCCEEDED(dev->CreateComputeShader(b->GetBufferPointer(),b->GetBufferSize(),nullptr,&cs));
  }
  bool capture(ID3D11Device* dev,ID3D11DeviceContext* dc,ID3D11DeviceContext* deferred){
@@ -177,6 +227,7 @@ void main(uint3 id:SV_DispatchThreadID){
 
   }
   if(!cs&&!init(dev))return false;
+  if(dv.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D && !dv.Texture2D.MipSlice && !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH))gameZ197=ds;
   tracking=true;return true;
  }
  ComPtr<ID3D11Texture2D> radianceCopy;
@@ -185,6 +236,7 @@ void main(uint3 id:SV_DispatchThreadID){
   if(!tracking||!snapshots||queued)return false;
   tracking=false;
   endLight(dc);
+  ComPtr<ID3D11ShaderResourceView> source198;
   ID3D11ShaderResourceView* input[8]{};
   ComPtr<ID3D11RenderTargetView> target;
   dc->OMGetRenderTargets(1,&target,nullptr);
@@ -194,6 +246,13 @@ void main(uint3 id:SV_DispatchThreadID){
    if(SUCCEEDED(res.As(&src))){
     D3D11_TEXTURE2D_DESC t{},g{};src->GetDesc(&t);copies[0]->GetDesc(&g);
     if(t.Width==g.Width&&t.Height==g.Height&&t.Format==DXGI_FORMAT_R11G11B10_FLOAT&&t.MipLevels==1&&t.ArraySize==1&&t.SampleDesc.Count==1){
+     // The deferred list starts with ClearState, so an SRV-capable HUD
+     // target can be read directly before composition.
+     if(t.BindFlags&D3D11_BIND_SHADER_RESOURCE){
+      ComPtr<ID3D11Device> device198;dc->GetDevice(&device198);
+      if(SUCCEEDED(device198->CreateShaderResourceView(src.Get(),nullptr,&source198)))input[7]=source198.Get();
+     }
+     if(!input[7]){
      D3D11_TEXTURE2D_DESC old{};if(radianceCopy)radianceCopy->GetDesc(&old);
      if(!radianceView||old.Width!=t.Width||old.Height!=t.Height){
       ComPtr<ID3D11Device> dev;dc->GetDevice(&dev);
@@ -203,44 +262,96 @@ void main(uint3 id:SV_DispatchThreadID){
        dev->CreateShaderResourceView(radianceCopy.Get(),nullptr,&radianceView);
      }
      if(radianceView){dc->CopyResource(radianceCopy.Get(),src.Get());input[7]=radianceView.Get();}
+     }
     }
    }
   }
   if(measured){input[5]=lightView[0].Get();input[6]=lightView[1].Get();}
   for(int i=0;i<5;i++)input[i]=views[i].Get();
-  deferred->ClearState();deferred->CSSetShader(cs.Get(),nullptr,0);
-  deferred->CSSetShaderResources(0,8,input);auto dest=uav.Get();
-  deferred->CSSetUnorderedAccessViews(0,1,&dest,nullptr);deferred->Dispatch(320,180,1);
   deferred->ClearState();if(!link164&&sync100::channel.open()){
    ComPtr<ID3D11Device> device;dc->GetDevice(&device);
    ComPtr<ID3D11Device1> d1;
    if(SUCCEEDED(device.As(&d1))&&SUCCEEDED(sync100::openGrid(d1.Get(),sync100::channel.data,link164.GetAddressOf()))){
     D3D11_TEXTURE2D_DESC desc{};link164->GetDesc(&desc);
-    if(desc.Width!=15360||desc.Height!=1680||desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1)link164.Reset();
+    if(desc.Width!=15360||desc.Height!=3780||desc.Format!=DXGI_FORMAT_R8G8B8A8_UINT||desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1)link164.Reset();
    }
   }
+  // Write into the shared DX12 texture when D3D11 exposes typed UAV stores.
+  // Mapping the following staging copy still fences all writes before IPC.
+  directWrite198=false;
   if(link164){
-   deferred->CopyResource(read.Get(),gpu.Get());
-   deferred->CopyResource(link164.Get(),gpu.Get());
-   D3D11_BOX box{0,0,0,1,1,1};
-   deferred->CopySubresourceRegion(tiny.Get(),0,0,0,0,link164.Get(),0,&box);
+   if(!sharedView198){
+    ComPtr<ID3D11Device> dev198;dc->GetDevice(&dev198);
+    dev198->CreateUnorderedAccessView(link164.Get(),nullptr,&sharedView198);
+   }
+   if(sharedView198){
+    ComPtr<ID3D11Resource> target198;sharedView198->GetResource(&target198);
+    directWrite198=target198.Get()==link164.Get();
+    if(!directWrite198)sharedView198.Reset();
+   }
+   if(!logged198){log(directWrite198?"V198 direct grid UAV":"V198 grid copy");logged198=true;}
+  }else sharedView198.Reset();
+  mask203=link164 && sync100::channel.data && sync100::channel.data->mask203==203;
+  deferred->ClearState();deferred->CSSetShader(mask203?cs203.Get():cs.Get(),nullptr,0);
+  deferred->CSSetShaderResources(0,8,input);ID3D11UnorderedAccessView* dest[]={directWrite198?sharedView198.Get():uav.Get(),out191.Get()};
+  const UINT zeros[4]={};deferred->ClearUnorderedAccessViewUint(counter200.Get(),zeros);
+  deferred->CSSetUnorderedAccessViews(0,2,dest,nullptr);deferred->Dispatch(60,2160,1);
+  deferred->ClearState();
+  if(link164){
+   if(!directWrite198)deferred->CopyResource(link164.Get(),gpu.Get());
+   // Map only this staging buffer. It follows the shared texture on the same queue.
+   if(mask203){
+    D3D11_BOX region{0,0,0,4*words203,1,1};
+    deferred->CopySubresourceRegion(stage191.Get(),0,0,0,0,packet191.Get(),0,&region);
+   }else deferred->CopyResource(stage191.Get(),packet191.Get());
   }else deferred->CopyResource(read.Get(),gpu.Get());
   ComPtr<ID3D11CommandList> list;if(FAILED(deferred->FinishCommandList(FALSE,&list)))return false;
-  dc->ExecuteCommandList(list.Get(),TRUE);queued=true;return true;
+  dc->ExecuteCommandList(list.Get(),TRUE);
+  // Submit before publish and CPU bookkeeping. Map still fences this same frame.
+  if(link164)dc->Flush();
+  queued=true;return true;
  }
  void publish(ID3D11DeviceContext* dc){
   if(!sync100::channel.open())return;
   auto msg=sync100::channel.data;msg->world=0;
   UINT visible=0,colored=0;
   D3D11_MAPPED_SUBRESOURCE m{};
-  if(queued&&link164){
-   // One texel fences the D3D11 copy before publishing. Worker waits for D3D12 completion before reply.
-   if(SUCCEEDED(dc->Map(tiny.Get(),0,D3D11_MAP_READ,0,&m))){
-    dc->Unmap(tiny.Get(),0);msg->world=0x164;
-   }else link164.Reset();
-  }else if(queued&&SUCCEEDED(dc->Map(read.Get(),0,D3D11_MAP_READ,0,&m))){
-   for(UINT row=0;row<1680;row++)memcpy(msg->surface+row*61440,(BYTE*)m.pData+row*m.RowPitch,61440);dc->Unmap(read.Get(),0);// Sample every 17th record for diagnostics, outside the mapped staging resource.
-   for(UINT i=0;i<2560*1440;i+=257){
+  const bool direct190=queued && link164;
+  bool ready190=queued;
+  if(direct190){
+   timing190::stamp(timing190::MapIn);
+   bool mapped=SUCCEEDED(dc->Map(stage191.Get(),0,D3D11_MAP_READ,0,&m));
+   timing190::stamp(timing190::MapOut);
+   if(mapped){
+    UINT n=*static_cast<const UINT*>(m.pData);
+    if(mask203 && n>3840*2160){log("V203 invalid emitter count");dc->Unmap(stage191.Get(),0);return;}
+    if(mask203 || n<=capacity191){
+     timing190::stamp(timing190::CopyIn);
+     memcpy(msg->surface,m.pData,4*(mask203?words203:first191+3*n));
+     if(mask203)*reinterpret_cast<UINT*>(msg->surface)=n|0x80000000u;
+     timing190::stamp(timing190::CopyOut);
+     msg->world=0x191;
+    }
+    dc->Unmap(stage191.Get(),0);
+   }
+   if(!msg->world)log(mapped?"V203 legacy emitter overflow":"V203 compact map failed");
+   if(!msg->world)dc->CopyResource(read.Get(),directWrite198?link164.Get():gpu.Get());
+  }
+  if(ready190 && !msg->world){
+   if(!direct190)timing190::stamp(timing190::MapIn);
+   ready190=SUCCEEDED(dc->Map(read.Get(),0,D3D11_MAP_READ,0,&m));
+   timing190::stamp(timing190::MapOut);
+   if(ready190){
+    timing190::stamp(timing190::CopyIn);
+    for(UINT row=0;row<3780;row++)
+     memcpy(msg->surface+row*61440,(BYTE*)m.pData+row*m.RowPitch,61440);
+    timing190::stamp(timing190::CopyOut);
+    dc->Unmap(read.Get(),0);
+    if(direct190)msg->world=0x164;
+   }else if(direct190)link164.Reset();
+  }
+  if(ready190 && !direct190){
+   for(UINT i=0;i<3840*2160;i+=257){
     UINT v[6];memcpy(v,msg->surface+24*i,24);
     float z;memcpy(&z,v,4);
     if(z>=.025f/100000 && z<=1){
@@ -249,14 +360,11 @@ void main(uint3 id:SV_DispatchThreadID){
    }
    if(colored)msg->world=0x160;
   }
-  if(msg->world==0x164){
-   if(SUCCEEDED(dc->Map(read.Get(),0,D3D11_MAP_READ,0,&m))){
-    for(UINT row=0;row<1680;row++)
-     memcpy(msg->surface+row*61440,(BYTE*)m.pData+row*m.RowPitch,61440);
-    dc->Unmap(read.Get(),0);
-   }else msg->world=0;
-  }
-  publish166(dc,msg->volumes);publishHud166(dc,msg->hud166);
+  timing190::stamp(timing190::LightsIn);
+  publish166(dc,msg->volumes);
+  timing190::stamp(timing190::LightsOut);
+  publishHud166(dc,msg->hud166);
+  timing190::stamp(timing190::HudOut);
   if(++reports<10||reports%120==0){
    char line[160];sprintf_s(line,"V166 light=%u material attempts=%u snapshots=%u queued=%u sent=%u colored=%u/%u",unsigned(measured),attempts,snapshots,unsigned(queued),msg->world,colored,visible);log(line);
   }

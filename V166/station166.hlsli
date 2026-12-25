@@ -1,5 +1,5 @@
 // V147 camera-space volumes. Convert directions to ship space for the shared TLAS.
-static const uint emitter166=2560*1440*28,probe166=emitter166+1312,header166=probe166+55296;
+static const uint emitter166=3840*2160*28,probe166=emitter166+1312,header166=probe166+55296;
 float3 eye166(){return (nearH.xyz-farH.xyz)/nearH.w;}
 float3 view166(float3 x){return float3(dot(x,normalize(ax.xyz)),dot(x,normalize(ay.xyz)),dot(x,normalize(farH.xyz)));}
 float3 ship166(float3 x){return normalize(ax.xyz)*x.x+normalize(ay.xyz)*x.y+normalize(farH.xyz)*x.z;}
@@ -33,10 +33,19 @@ float3 lit166(float3 flux,Mat m,float3 p,float3 N,float3 L,float3 V,float specSc
  gloss177+=flux*spec;
  return flux*(nl*m.diffuse*(1-F)*diffuse+spec);
 }
+static const uint tables199=132*2560*1440;
+uint4 emitterLoad199(uint slot){
+ if(mode&4194304)return pixels.Load4(tables199+16*slot);
+ return surface16.Load4(emitter166+16*slot);
+}
 float3 cell166(int2 xy,uint layer,float3 n){
  uint index=layer*576+clamp(xy.y,0,17)*32+clamp(xy.x,0,31);
  uint a=probe166+48*index;
  float4 b=float4(1,n);
+ if(mode&4194304){
+  uint o=tables199+1024+48*index;
+  return max(0,float3(dot(b,asfloat(pixels.Load4(o))),dot(b,asfloat(pixels.Load4(o+16))),dot(b,asfloat(pixels.Load4(o+32)))));
+ }
  return max(0,float3(dot(b,asfloat(surface16.Load4(a))),dot(b,asfloat(surface16.Load4(a+16))),dot(b,asfloat(surface16.Load4(a+32)))));
 }
 float3 ambient166(Mat m,float3 p,float3 n){
@@ -48,7 +57,25 @@ float3 ambient166(Mat m,float3 p,float3 n){
  return m.diffuse*lerp(lerp(cell166(xy,z,n),cell166(xy+int2(1,0),z,n),t.x),
                      lerp(cell166(xy+int2(0,1),z,n),cell166(xy+1,z,n),t.x),t.y);
 }
-float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
+// Streaming RIS for secondary world lighting. Two disjoint candidate sets,
+// each weighted by the actual unoccluded RGB contribution including specular.
+static uint salt200;
+static uint4 savedDI204;
+uint history204(uint i,uint bank){return 136*2560*1440+16*(i+bank*2560*1440);}
+uint norm204(float3 n){uint3 q=uint3(round(saturate(n*.5+.5)*255));return q.x|(q.y<<8)|(q.z<<16);}
+bool match204(uint4 h,float3 p,float3 n){
+ float3 v=float3(h.w&255,(h.w>>8)&255,(h.w>>16)&255)*(2./255)-1;
+ return abs(asfloat(h.z)-p.z)<.005*p.z && dot(v,n)>.98;
+}
+bool visible202(float3 p,float eps,float3 d,float reach){
+#if OMIT202 == 3
+ return true;
+#else
+ return clear166(p,eps,d,reach);
+#endif
+}
+#include "shadow203.hlsli"
+float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal,bool secondary200){
 
  uint tile=uint(tile166(p).y)*32+uint(tile166(p).x);
  uint header=header166;
@@ -57,18 +84,52 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
  uint ids=header+576*8;
  uint data=ids+4*(surface16.Load(header+575*8)+surface16.Load(header+575*8+4));
 #ifdef SINGLE172
+ uint gpu204=0;
  uint offset180=surface16.Load(emitter166+8);
- if(offset180){
+ if(offset180 || ((mode&0x40000000u) && span.y<=256)){
   uint slice=uint(p.z>2)+uint(p.z>5)+uint(p.z>10)+uint(p.z>20)
             +uint(p.z>40)+uint(p.z>80)+uint(p.z>160)+uint(p.z>320);
+  if(!offset180){
+   gpu204=134*2560*1440+(576*slice+tile)*1028;
+   span=uint2(0,pixels.Load(gpu204));
+  }else{
   uint table180=emitter166+offset180;
   span=surface16.Load2(table180+(576*slice+tile)*8);
   ids=table180+9*576*8;
+  }
  }
 #endif
  float3 sum=0;
- [loop] for(uint j=0;j<span.y;j++){
-  uint a=data+48*surface16.Load(ids+4*(span.x+j));
+#ifndef SINGLE172
+ uint gpu204=0;
+#endif
+ bool primary204=!secondary200 && !m.rid && span.y>6 && (mode&0x10000000u);
+ bool ris200=primary204 || (secondary200 && (!m.rid || (mode&0x80000000u)) && span.y>8 && (mode&33554432));
+ uint seed200=hash93(salt200^asuint(p.z)^padding);
+ float2 total200=0;
+ float3 choice200[2]={0,0,0,0,0,0},dir200[2]={0,0,0,0,0,0};
+ uint accepted200=0;uint3 blocker203=0;
+ // Reuse the last reservoir winner as a certainty stratum. Re-evaluate
+ // current radiance and visibility. Sample the complement with inverse PDF.
+ uint winner204=0, prior204=span.y;
+ if(primary204 && (mode&2097152) && padding && !(mode&20)){
+  uint4 h=pixels.Load4(history204(salt200,1-((mode>>1)&1)));
+  if(h.y==span.y && h.x<span.y && match204(h,p,n))prior204=h.x;
+ }
+ uint size204=span.y-uint(prior204<span.y);
+ uint draws204=primary204?min(size204,6u):span.y;
+ [loop] for(uint iter204=0;iter204<draws204+uint(prior204<span.y);iter204++){
+  uint j=iter204;
+  float inv204=1;
+  if(primary204){
+   if(iter204==draws204)j=prior204;
+   else{
+    j=min(size204-1,uint((iter204+rand93(seed200))*size204/draws204));
+    if(j>=prior204)j++;
+    inv204=float(size204)/draws204;
+   }
+  }
+  uint a=data+48*(gpu204?pixels.Load(gpu204+4+4*j):surface16.Load(ids+4*(span.x+j)));
   float4 src=asfloat(surface16.Load4(a));
   float3 delta=src.xyz-p;
   float q=dot(delta,delta);
@@ -90,29 +151,66 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
 #ifdef SINGLE172
   if(cone.w>0 && p.z<=10)specScale+=asfloat(surface16.Load(emitter166+12));
 #endif
-  if(clear166(p+biasNormal*eps,eps,normalize(raydir),reach)){
+  if(ris200){
+   float3 old200=gloss177;
+   float3 rgb200=lit166(flux,m,p,n,L,V,specScale);
+   gloss177=old200;
+   rgb200*=inv204;
+   float w200=max(rgb200.x,max(rgb200.y,rgb200.z));
+   if(w200<=0)continue;
+   uint k200=primary204?0:((accepted200++)&1);
+   total200[k200]+=w200;
+   if(rand93(seed200)*total200[k200]<w200){
+    winner204=j;choice200[k200]=rgb200/w200;dir200[k200]=raydir;
+   }
+   continue;
+  }
+  bool visible203;
+  if((mode&134217728) && !secondary200 && m.rid && span.y>=4)
+   visible203=lamp203(p+biasNormal*eps,eps,normalize(raydir),reach,blocker203);
+  else visible203=visible202(p+biasNormal*eps,eps,normalize(raydir),reach);
+  if(visible203){
    float3 before178=gloss177;
    sum+=lit166(flux,m,p,n,L,V,specScale);
    if(cone.w>0)terms178.y+=lum178(gloss177-before178);
    else terms178.x+=lum178(gloss177-before178);
   }
  }
+ if(primary204 && total200.x>0)savedDI204=uint4(winner204,span.y,asuint(p.z),norm204(n));
+ if(ris200){
+  [unroll]for(uint k=0;k<2;k++){
+   if(total200[k]>0){
+    float3 ray=dir200[k];
+    if(visible202(p+biasNormal*eps,eps,normalize(ray),length(ray)-eps))sum+=choice200[k]*total200[k];
+   }
+  }
+ }
  return sum;
 }
+#ifdef SINGLE172
+#include "restir199.hlsli"
+#endif
 float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
  uint addr=emitter166;
- uint count=min(48u,(uint)asfloat(surface16.Load(addr)));
+ uint count=min(48u,(uint)asfloat(emitterLoad199(0).x));
  float3 sum=0;
- [loop] for(uint j=1;j<=count;j++){
-  float4 data=asfloat(surface16.Load4(addr+j*16));
+ uint start199=1;float gain199=1;
+#ifdef SINGLE172
+ if((mode&1048576) && !m.rid && p.z>10 && count>8){
+  start199=select199(count,p,n,gain199);count=start199;
+ }
+#endif
+ [loop] for(uint j=start199;j<=count;j++){
+  float4 data=asfloat(emitterLoad199(j));
   uint source=(uint)data.x;
-  float z=depth16(source);
-  float2 ndc=(float2(source%2560,source/2560)+.5)*float2(2./2560,-2./1440)+float2(-1,1);
+  // Source records already passed depth and emission validation on the CPU.
+  float z=.025/asfloat(surface16.Load(addr16(source)));
+  float2 ndc=(float2(source%3840,source/3840)+.5)*float2(2./3840,-2./2160)+float2(-1,1);
   float3 delta=float3(ndc*float2(length(ax.xyz),length(ay.xyz)),1)*z-p;
+  if(dot(delta,n)<=0)continue;
   float dist=length(delta);
   if(dist<4*eps)continue;
   float3 l=delta/dist;
-  if(dot(l,n)<=0)continue;
   float3 power=data.yzw/(3.14159265*dist*dist);
   if(max(power.x,max(power.y,power.z))<.000005)continue;
   float3 begin=p+biasNormal*eps;
@@ -130,7 +228,7 @@ float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal)
       variance=min(.0001,.0625*dot(min(power,peak),w)/max(1e-6,dot(peak,w)));
     }
 #endif
-    sum+=lit166(min(power,peak),m,p,n,l,V,1,variance);
+    sum+=lit166(gain199*min(power,peak),m,p,n,l,V,1,variance);
   }
  }
  return sum;
@@ -204,10 +302,10 @@ float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNorma
  [loop] for(uint j=0;j<count;j++){
   float4 src=asfloat(surface16.Load4(addr+16+j*32));
   float3 delta=src.xyz-(p+biasNormal*eps);
+  if(dot(delta,n)<=0)continue;
   float dist=length(delta);
   if(dist<=2*eps)continue;
   float3 l=delta/dist;
-  if(dot(l,n)<=0)continue;
   if(clear166(p+biasNormal*eps,eps,l,dist-eps))
    sum+=lit166(asfloat(surface16.Load3(addr+32+j*32))/(3.14159265*(dist*dist+src.w)),m,p,n,l,V);
  }
@@ -220,7 +318,12 @@ float3 station166(Mat mat,float3 pointLocal,float3 normalLocal,float3 V,bool pri
  float3 p=view166(pointLocal-eye166()),n=view166(normalLocal),v=view166(V);
  float eps=mat.rid?.0002:max(.0001,p.z*.002);
  gloss177=0;terms178=0;
- float3 result=lamps166(mat,p,n,v,eps,biasNormal);
+ // Primary station lighting already includes visibility in the captured light pass.
+ // Keep ray-traced direct light on the ship, on bounces and without a light capture.
+ float3 result;
+ if(primary && !mat.rid && p.z>10 && any(mat.incident>0))
+  result=mat.incident;
+ else result=lamps166(mat,p,n,v,eps,biasNormal,!primary);
  if(!mat.rid&&!primary)result+=ambient166(mat,p,n);
  float3 lamp178=gloss177;
  if(primary&&p.z<10)result+=instrument166(mat,p,n,v,eps,biasNormal);
