@@ -48,7 +48,7 @@ float3 ambient166(Mat m,float3 p,float3 n){
  return m.diffuse*lerp(lerp(cell166(xy,z,n),cell166(xy+int2(1,0),z,n),t.x),
                      lerp(cell166(xy+int2(0,1),z,n),cell166(xy+1,z,n),t.x),t.y);
 }
-float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
+float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
 
  uint tile=uint(tile166(p).y)*32+uint(tile166(p).x);
  uint header=header166;
@@ -83,14 +83,14 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
   }
   float3 flux=power.xyz*fall*fall/max(q,max(.0001,power.w*power.w));
   if(max(flux.r,max(flux.g,flux.b))<.00001)continue;
-  float3 raydir=delta-n*eps;
+  float3 raydir=delta-biasNormal*eps;
   float reach=length(raydir)-eps;
   if(reach<=eps)continue;
   float specScale=1;
 #ifdef SINGLE172
   if(cone.w>0 && p.z<=10)specScale+=asfloat(surface16.Load(emitter166+12));
 #endif
-  if(clear166(p+n*eps,eps,normalize(raydir),reach)){
+  if(clear166(p+biasNormal*eps,eps,normalize(raydir),reach)){
    float3 before178=gloss177;
    sum+=lit166(flux,m,p,n,L,V,specScale);
    if(cone.w>0)terms178.y+=lum178(gloss177-before178);
@@ -99,7 +99,7 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
  }
  return sum;
 }
-float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps){
+float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
  uint addr=emitter166;
  uint count=min(48u,(uint)asfloat(surface16.Load(addr)));
  float3 sum=0;
@@ -115,7 +115,7 @@ float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps){
   if(dot(l,n)<=0)continue;
   float3 power=data.yzw/(3.14159265*dist*dist);
   if(max(power.x,max(power.y,power.z))<.000005)continue;
-  float3 begin=p+n*eps;
+  float3 begin=p+biasNormal*eps;
   float3 end=delta+p-begin;
   float reach=length(end)-max(eps,z*.001);
   if(reach<=eps)continue;
@@ -197,35 +197,37 @@ float3 medium166(uint i,float3 p,float3 surface){
  return surface*exp(-sigma*(farT-nearT))+scatter;
 }
 
-float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps){
+float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps,float3 biasNormal){
  uint addr=emitter166+784;
  uint count=min(16u,(uint)asfloat(surface16.Load(addr)));
  float3 sum=0;
  [loop] for(uint j=0;j<count;j++){
   float4 src=asfloat(surface16.Load4(addr+16+j*32));
-  float3 delta=src.xyz-(p+n*eps);
+  float3 delta=src.xyz-(p+biasNormal*eps);
   float dist=length(delta);
   if(dist<=2*eps)continue;
   float3 l=delta/dist;
   if(dot(l,n)<=0)continue;
-  if(clear166(p+n*eps,eps,l,dist-eps))
+  if(clear166(p+biasNormal*eps,eps,l,dist-eps))
    sum+=lit166(asfloat(surface16.Load3(addr+32+j*32))/(3.14159265*(dist*dist+src.w)),m,p,n,l,V);
  }
  return sum;
 }
 
-float3 station166(Mat mat,float3 pointLocal,float3 normalLocal,float3 V,bool primary){
+float3 station166(Mat mat,float3 pointLocal,float3 normalLocal,float3 V,bool primary,float3 geometric){
+ // Offset the visibility ray along the mesh face, not the normal map.
+ float3 biasNormal=view166(geometric);
  float3 p=view166(pointLocal-eye166()),n=view166(normalLocal),v=view166(V);
  float eps=mat.rid?.0002:max(.0001,p.z*.002);
  gloss177=0;terms178=0;
- float3 result=lamps166(mat,p,n,v,eps);
+ float3 result=lamps166(mat,p,n,v,eps,biasNormal);
  if(!mat.rid&&!primary)result+=ambient166(mat,p,n);
  float3 lamp178=gloss177;
- if(primary&&p.z<10)result+=instrument166(mat,p,n,v,eps);
+ if(primary&&p.z<10)result+=instrument166(mat,p,n,v,eps,biasNormal);
  if(primary){
   terms178.z=lum178(gloss177-lamp178);
   float3 prior178=gloss177;
-  result+=emission166(mat,p,n,v,eps);
+  result+=emission166(mat,p,n,v,eps,biasNormal);
   terms178.w=lum178(gloss177-prior178);
  }
  return result;

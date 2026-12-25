@@ -1,4 +1,14 @@
-# EDPT V183 - Volumetrische Spots und Kachelauswahl
+# EDPT V184 - Pfadtiefe, Sichtbarkeit und Lichtproben
+
+Worker beenden und V184/RR-1x-2B.cmd fuer maximal zwei Bounces starten. RR-1x.cmd behaelt vier. Keine neue Spiel-DLL. Live184.log trennt Samples und Bounces. Rueckweg ueber V183/RR-1x.cmd.
+
+V183 live RR-1x im Median 34,5 ms Worker im All, 38,15 ms in Stationsnaehe und 45,75 ms angedockt. Drei RR-2x-Intervalle meldeten Matrixfehler. Die Lampenrangfolge ueberschrieb die Sortierung der Lichtproben. V184 trennt beide. compare166.py prueft auch den Mehrfachdurchgang mit Budget. Hangarreplays mit RR-1x bei zwei Bounces und RR-2x bei vier Bounces bestanden mit je 16 Weltframes.
+
+Gepaarter Shadervergleich auf 16 Hangarframes der V183-Basis mit rotierender Reihenfolge. Median der DXR-Zeitverhaeltnisse bei zwei statt vier Bounces 0,880. Vier statt zwoelf AO-Strahlen bei unveraendertem Folge-Zufallsstrom 1,000. Daher bleiben alle zwoelf erhalten. Kuerzere Pfade koennen indirektes Licht und mehrfache Reflexionen verlieren. Keine Prognose fuer die gesamte Framezeit.
+
+Lokale Sichtbarkeitsstrahlen starten entlang der geometrischen Normale. Primaere entfernte Gittertreffer uebernehmen helle orange und gelbe Emissionsueberschuesse aus dem HDR-Puffer vor dem HUD. Experimentell, auch warme Lampen koennen heller werden. Bereits verdeckte oder fehlende Zeichen lassen sich daraus nicht wiederherstellen. Zielring, Stationsnummern und Sockelschatten live pruefen.
+
+## Archiv V183 - Volumetrische Spots und Kachelauswahl
 
 V182-Worker beenden, V183/RR-1x.cmd starten. Die Spiel-DLL bleibt gleich. Zurueck mit V182/RR-1x.cmd. RR-1x-Voll.cmd hebt die Begrenzung auf. Live183.log nennt KachelIDs, Medium (Streuung aktiv, wenn mehr als 5 Prozent der Tiefenproben zwischen 20 und 1800 m liegen) und Fernspots (ausgewaehlte Kandidaten, keine Garantie fuer sichtbare Kegel).
 

@@ -509,9 +509,9 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
         reserve=candidates[np.argsort(-shaft[candidates],kind="stable")[:min(32,budget//4)]]
         priority=np.zeros(len(lamps),bool)
         priority[reserve]=True
-        order=np.lexsort((-value,~priority,dist2>100))
+        lampOrder=np.lexsort((-value,~priority,dist2>100))
         active=np.zeros(len(lamps),bool)
-        active[order[:budget]]=True
+        active[lampOrder[:budget]]=True
         npnt=int(active[:len(points)].sum())
         nspt=budget-npnt
         if native:

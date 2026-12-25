@@ -430,7 +430,7 @@ float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint
    float3 fill=kind==1?(m.diffuse+m.f0)*hangar(addr,n):.09*m.diffuse;
    if(mode&256){
     if(!m.rid)fill=0;
-    direct+=station166(m,p,n,v,false);
+    direct+=station166(m,p,n,v,false,face);
    }
    float3 reflected=direct+fill;
    sum+=weight*reflected/max(1,dot(reflected,float3(.2126,.7152,.0722))/8);
@@ -611,7 +611,7 @@ void main(uint3 k:SV_DispatchThreadID){
 
   if(mode&256){
    indirect178=c-base178;
-   float3 light178=station166(albedo,p,n,-d,true);
+   float3 light178=station166(albedo,p,n,-d,true,face);
    diff178=light178-gloss177;
    c+=light178;
    c=medium166(index,view166(p-eye166()),c);
@@ -632,6 +632,17 @@ void main(uint3 k:SV_DispatchThreadID){
   }
  }
  c=hit?glow+tr*c:0;
+ // The pre-HUD radiance plane also contains additive world labels on
+ // non-empty depth. Recover bright amber/yellow emission on distant hits
+ // only. Never feed these camera-facing annotations into indirect rays.
+ if(hit && (mode&256) && z>10 && !albedo.rid){
+  float3 hdr=unpack165(surface16.Load(2560*1440*24+index*4));
+  float warm=smoothstep(.12,.28,hdr.g/max(.0001,hdr.r))*
+             smoothstep(.5,.85,hdr.r/max(.0001,hdr.g))*
+             (1-smoothstep(.15,.5,hdr.b/max(.0001,hdr.g)));
+  float excess=max(0,hdr.r-c.r);
+  c+=max(0,hdr-c)*warm*smoothstep(.2,1.2,excess);
+ }
  if(!hit && (mode&256)){
   c=glow+tr*sky166C(d,0,false);
   // Infinite distance has rotation but no translational parallax.

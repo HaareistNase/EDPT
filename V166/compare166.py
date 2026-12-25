@@ -88,6 +88,9 @@ def compare():
             struct.pack_into('<I',packets[2],8,0)
         print('different bytes',sum(not a==b==c for a,b,c in zip(*packets)))
         assert packets[0]==packets[1]==packets[2]
+        # Multipass fit must retain its pixel order under a lamp budget.
+        note=l.prepare(mem,cam,volumes,None,budget=256)
+        assert int(note.split()[1])+int(note.split()[3])==256
         # Force selection even on small captures. Verify both the volumetric
         # and depth-sliced lists, including their common lamp address base.
         l.prepare(mem,cam,volumes,l.Exposure173(),budget=8)
