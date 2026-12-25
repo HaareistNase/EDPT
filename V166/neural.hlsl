@@ -155,14 +155,37 @@ float3 instrument166(float3 p){
 float3 radianceAt(float3 d,float roughness);
 // Directional background from the current HDR capture. Never project a
 // foreground surface as sky. Use the environment probe outside the frustum.
-float3 sky166C(float3 d,float rough){
+// Secondary paths see a finite footprint. Reject isolated HDR peaks without
+// changing visible stars, direct solar lighting or broad planetary highlights.
+float3 reflectedSky174(int2 px,float3 center,float rough){
+ float peak=max(center.r,max(center.g,center.b));
+ if(peak<=.012 || sunDir.w>=1)return center;
+ int radius=rough>.25?4:2;
+ float support=0,valid=0;
+ [unroll]for(int j=0;j<4;j++){
+  int2 tap=px+int2(j==0?radius:j==1?-radius:0,j==2?radius:j==3?-radius:0);
+  if(any(tap<0)||any(tap>=int2(2560,1440)))continue;
+  uint at=tap.y*2560+tap.x;
+  if(depth16(at)!=0)continue;
+  float3 c=unpack165(surface16.Load(2560*1440*24+at*4));
+  support+=saturate(4*max(c.r,max(c.g,c.b))/peak);
+  valid+=1;
+ }
+ float isolated=1-smoothstep(.15,.75,support/max(1.,valid));
+ return lerp(center,center*(.012/peak),isolated*(1-saturate(sunDir.w)));
+}
+float3 sky166C(float3 d,float rough,bool secondary){
  float z=dot(d,farH.xyz);
  if((mode&256) && z>.00001){
   float2 uv=.5+float2(.5,-.5)*float2(dot(d,ax.xyz)/dot(ax.xyz,ax.xyz),dot(d,ay.xyz)/dot(ay.xyz,ay.xyz))/z;
   if(all(uv>=0)&&all(uv<1)){
    uint2 px=uint2(uv*float2(2560,1440));
    uint i=px.y*2560+px.x;
-   if(depth16(i)==0)return unpack165(surface16.Load(2560*1440*24+i*4));
+   if(depth16(i)==0){
+    float3 c=unpack165(surface16.Load(2560*1440*24+i*4));
+    if(secondary)return reflectedSky174(int2(px),c,rough);
+    return c;
+   }
   }
  }
  return radianceAt(d,rough);
@@ -371,7 +394,7 @@ float3 path93(float3 p,float3 n,float3 face,float3 v,Mat m,uint depth,inout uint
    bool hit=segment(p+face*bias166,d,bias166*.5,span*6,x,y,id,f,b,e,true,tr);
    if(!hit){
      sum+=weight*e;
-     if(opts()&1048576)sum+=weight*tr*sky166C(d,glossyLobe?m.r*.45:1.);
+     if(opts()&1048576)sum+=weight*tr*sky166C(d,glossyLobe?m.r*.45:1.,true);
      break;
    }
    if(j==0&&glossyLobe)specDistance=length(x-p);
@@ -567,7 +590,7 @@ void main(uint3 k:SV_DispatchThreadID){
  }
  c=hit?glow+tr*c:0;
  if(!hit && (mode&256)){
-  c=glow+tr*sky166C(d,0);
+  c=glow+tr*sky166C(d,0,false);
   // Infinite distance has rotation but no translational parallax.
   float oz=dot(d,oldFar.xyz);
   if(padding>0 && oldNear.w>0 && oz>.001){

@@ -1,7 +1,7 @@
 import wechsel as w,shutil,tempfile
 from pathlib import Path
 w.ROOT=Path.cwd()
-if not (w.ROOT.parent/'V150/EDPT150.testbin').exists():w.ROOT=Path('E:/KI/EDPT/DOT/V173')
+if not (w.ROOT.parent/'V150/EDPT150.testbin').exists():w.ROOT=Path('E:/KI/EDPT/DOT/V174')
 with tempfile.TemporaryDirectory() as tmp:
  d=Path(tmp)
  orig=w.GAME/'dxgi.dll.EDPT712.bak'

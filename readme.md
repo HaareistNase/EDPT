@@ -1,6 +1,12 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V173 - RR-1x und Lichtstabilität
+## V174 - Sternreflexionen im freien All
+
+V172-DLL weiterverwenden. Vorherigen Worker beenden und RR-1x.cmd aus V174 starten. Rückwechsel durch Start des V173-Workers. Im Log bezeichnet „station space / live“ das gemeinsame Außenprofil mit aktivem Weltraumlicht.
+
+Bei indirekten Strahlen prüft sky166C helle Himmelstreffer gegen vier benachbarte Himmelswerte. Isolierte Spitzen werden im All auf einen Spitzenkanal von 0,012 begrenzt. Der Radius beträgt zwei oder vier interne Pixel je nach Rauheit. Primärsicht und direktes Sonnenlicht bleiben separat. Auch kleine helle Objekte können sich dadurch schwächer spiegeln. Die Filterung gilt für alle RR-Stufen. verify/test.cpp prüft den Shader an einem künstlichen Einzelstern, einer ausgedehnten Quelle und im Hangar. Der Weltraum-Replay prüft den Ablauf mit gespeicherten Testdaten. Ein Live-Vergleich beim Drehen vor einem Sternfeld steht aus.
+
+## Archiv V173 - RR-1x und Lichtstabilität
 
 Die DLL von V172 bleibt installiert. Den bisherigen Worker beenden und RR-1x.cmd aus V173 starten. Zum Rückwechsel den Worker aus V172 verwenden. Bei einer älteren Spiel-DLL zunächst bei geschlossenem Spiel LiveAktivieren.cmd aus V173 ausführen.
 

@@ -1,7 +1,10 @@
+#pragma comment(lib,"d3dcompiler.lib")
 #include <DirectXPackedVector.h>
 #include <windows.h>
 #include <cassert>
 #include <vector>
+#include <fstream>
+#include <string>
 #include "../src/edpt_compositor_v74.h"
 using namespace edpt_compositor74;
 constexpr GUID kEdpeShaderHashGuid =
@@ -54,6 +57,54 @@ static void composeBeforeShipHud97(ID3D11DeviceContext* context) noexcept {
 }
 
 
+// Exercise the actual sky shader on a synthetic single-pixel star and a broad source.
+void sky174(ID3D11Device* d,ID3D11DeviceContext* dc){
+ std::ifstream file("../neural.hlsl");
+ std::string source((std::istreambuf_iterator<char>(file)),{});
+ auto start=source.find("float3 reflectedSky174(");
+ auto end=source.find("bool segment(",start);
+ assert(start!=std::string::npos && end!=std::string::npos);
+ std::string h=R"(
+ static float4 farH=float4(0,0,1,0),ax=float4(1,0,0,0),ay=float4(0,1,0,0);
+ static uint mode=256;
+ static float4 sunDir;
+ static bool broad;
+ float depth16(uint i){return 0;}
+ struct Fixture{uint Load(uint addr){return addr/4-2560*1440*6;}};
+ static Fixture surface16;
+ float3 unpack165(uint i){return (broad||i==720*2560+1280)?float3(8,4,2):0;}
+ float3 radianceAt(float3 d,float r){return 0;}
+ )"+source.substr(start,end-start)+R"(
+ RWBuffer<float> results:register(u0);
+ [numthreads(4,1,1)]void main(uint id:SV_GroupIndex){
+  sunDir=float4(0,1,0,id==3?1:0);broad=id==2;
+  results[id]=sky166C(float3(0,0,1),.6,id!=0).r;
+ })";
+ ComPtr<ID3DBlob> code,errors;
+ auto hr=D3DCompile(h.data(),h.size(),nullptr,nullptr,nullptr,"main","cs_5_0",0,0,&code,&errors);
+ if(FAILED(hr)&&errors)puts((char*)errors->GetBufferPointer());
+ assert(SUCCEEDED(hr));
+ ComPtr<ID3D11ComputeShader> cs;
+ assert(SUCCEEDED(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&cs)));
+ D3D11_BUFFER_DESC b{16,D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS};
+ ComPtr<ID3D11Buffer> gpu,read;
+ assert(SUCCEEDED(d->CreateBuffer(&b,nullptr,&gpu)));
+ b.Usage=D3D11_USAGE_STAGING;b.BindFlags=0;b.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+ assert(SUCCEEDED(d->CreateBuffer(&b,nullptr,&read)));
+ D3D11_UNORDERED_ACCESS_VIEW_DESC view{DXGI_FORMAT_R32_FLOAT,D3D11_UAV_DIMENSION_BUFFER};
+ view.Buffer.NumElements=4;
+ ComPtr<ID3D11UnorderedAccessView> out;
+ assert(SUCCEEDED(d->CreateUnorderedAccessView(gpu.Get(),&view,&out)));
+ dc->CSSetShader(cs.Get(),nullptr,0);dc->CSSetUnorderedAccessViews(0,1,out.GetAddressOf(),nullptr);
+ dc->Dispatch(1,1,1);dc->ClearState();dc->CopyResource(read.Get(),gpu.Get());
+ D3D11_MAPPED_SUBRESOURCE mapped{};
+ assert(SUCCEEDED(dc->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
+ auto v=(float*)mapped.pData;
+ printf("Sky direct %.4f reflected %.4f broad %.4f hangar %.4f\n",v[0],v[1],v[2],v[3]);
+ assert(v[0]==8 && fabs(v[1]-.012)<.00001 && v[2]==8 && v[3]==8);
+ dc->Unmap(read.Get(),0);
+}
+
 int main(){
  Continuity101 test;
  for(int i=1;i<=3;i++)assert(!test.decide(true,i));
@@ -82,6 +133,7 @@ int main(){
 
  ComPtr<ID3D11Device>d;ComPtr<ID3D11DeviceContext> c;
  assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&c)));
+ sky174(d.Get(),c.Get());
  {
   ComPtr<ID3D11Device5> device5;ComPtr<ID3D11DeviceContext4> dc4;
   assert(SUCCEEDED(d.As(&device5))&&SUCCEEDED(c.As(&dc4)));
