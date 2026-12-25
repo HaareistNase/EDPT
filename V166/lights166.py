@@ -393,12 +393,37 @@ def prepare(mem,cam,fixture=None,history=None,budget=None):
     finally:
         if jobs:wait(jobs)
 
-def restrict182(packed,active):
+def cone183(spots,fov):
+    # Support of a spherical sector against each inward tile plane.
+    # Edge tiles also receive projected secondary hits outside the view.
+    t=np.tan(np.radians(fov/2))
+    c=spots[:,11].astype(float)
+    sine=np.sqrt(1-c*c)
+    def planes(k,sign,edges):
+        z=-edges[:,None]
+        length=np.sqrt(1+z*z)
+        d=(sign*spots[:,k]+z*spots[:,2])/length
+        a=(sign*spots[:,8+k]+z*spots[:,10])/length
+        def extent(v):
+            return spots[:,3]*np.where(v>=c,1,np.maximum(0,v*c+sine*np.sqrt(np.maximum(0,1-v*v))))
+        margin=.125+.005*spots[:,3]
+        left=d[:-1]+extent(a[:-1])>=-margin
+        right=-d[1:]+extent(-a[1:])>=-margin
+        left[0]=right[-1]=True
+        return left&right
+    return planes(0,1,np.linspace(-t*16/9,t*16/9,33)),planes(1,-1,np.linspace(-t,t,19))
+
+def restrict182(packed,active,planes=None,npoint=0):
     # Right-align live indices so original byte addresses (medium RNG seeds)
     # and accumulation order survive changes of the active set.
     h=np.frombuffer(packed,"i4",1152).reshape(-1,2)
     ids=np.frombuffer(packed,"i4",int(h[-1].sum()),4608)
     keep=active[ids]
+    if planes is not None:
+        pos=np.flatnonzero(keep & (ids>=npoint))
+        tile=np.searchsorted(h[:,0],pos,side="right")-1
+        spot=ids[pos]-npoint
+        keep[pos]=planes[0][tile%32,spot]&planes[1][tile//32,spot]
     rank=np.empty(len(ids)+1,"i4")
     rank[0]=0
     np.cumsum(keep,out=rank[1:])
@@ -457,6 +482,10 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
         jobs.append(indexJob)
     if not native:geometry=geometry170(fov,d,normals)
     pending=[]
+    planes=None
+    if limited and len(spots) and not os.getenv("EDPT_REF183"):
+        planes=_pool169.submit(cone183,spots,fov)
+        jobs.append(planes)
     scores=[]
     for lights,groups in [(points,lists),(spots,cones)]:
         score=np.zeros(len(lights)) if limited else None
@@ -474,25 +503,33 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
         dist2=np.sum(lamps[:,:3].astype(float)**2,axis=1)
         # Diffuse coverage plus a small fallback for fog-only sources.
         value=power*(np.concatenate(scores)+.01/(1+dist2))
-        order=np.lexsort((-value,dist2>100))
+        # Reserve up to 32 slots for distant shafts without a lit receiver.
+        shaft=power*lamps[:,3]**2/(1+dist2)*lamps[:,11]**4
+        candidates=np.flatnonzero((lamps[:,11]>.65)&(lamps[:,2]>20))
+        reserve=candidates[np.argsort(-shaft[candidates],kind="stable")[:min(32,budget//4)]]
+        priority=np.zeros(len(lamps),bool)
+        priority[reserve]=True
+        order=np.lexsort((-value,~priority,dist2>100))
         active=np.zeros(len(lamps),bool)
         active[order[:budget]]=True
         npnt=int(active[:len(points)].sum())
         nspt=budget-npnt
         if native:
-            packed=restrict182(pack175(points,spots,lists,cones),active)
+            packed=restrict182(pack175(points,spots,lists,cones),active,planes.result() if planes else None,len(points))
             indexJob=_pool169.submit(slices180,packed)
             jobs.append(indexJob)
     fitted=systems173(dirs,base,e,d,table) if native else fit(e)
     hud=jobs[1].result()
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(jobs[0].result())
-    struct.pack_into('<I',sources,4,int(np.mean((d>.025/1800)&(d<.025/20))>.05))
+    medium=int(np.mean((d>.025/1800)&(d<.025/20))>.05)
+    struct.pack_into('<I',sources,4,medium)
+    beams=int(np.count_nonzero((spots[:,11]>.65)&(spots[:,2]>20)&(active[len(points):] if limited else True)))
     if native and not limited:
         prefix=len(unscaled)-points.nbytes-spots.nbytes
         packed=unscaled[:prefix]+points.tobytes()+spots.tobytes()
     elif not native:packed=pack(np.vstack([points,spots]),[np.concatenate((a,b+len(points))) for a,b in zip(lists,cones)])
-    if limited and not native:packed=restrict182(packed,active)
+    if limited and not native:packed=restrict182(packed,active,planes.result() if planes else None,len(points))
     packet=sources+hud+fitted+packed
     if native:
         extra=indexJob.result()
@@ -503,7 +540,8 @@ def _assemble(mem,surface,points,spots,fov,jobs,history,budget):
     if len(packet)>8388608:raise ValueError('Lamp packet overflow')
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet
-    return f'Punkte {npnt} Spots {nspt} RohPS {len(points)}+{len(spots)} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'
+    refs=int(np.frombuffer(packed,'i4',1152)[1::2].sum())
+    return f'Punkte {npnt} Spots {nspt} RohPS {len(points)}+{len(spots)} KachelIDs {refs} Medium {medium} Fernspots {beams} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'
 
 
 def trace178(mem,raw,cam,data):

@@ -162,6 +162,20 @@ float3 medium166(uint i,float3 p,float3 surface){
   float4 power=asfloat(surface16.Load4(a+16));
   float sep=sqrt(max(sep2,max(.04,power.w*power.w)));
   float theta=atan((lo-center)/sep),width=atan((hi-center)/sep)-theta;
+  // In the ray / lamp plane the cone inequality is
+  // A*sin(theta)+B*cos(theta)>=cosOuter. Clip the sampling interval
+  // before drawing the sample. Keep the original integral via width.
+  if(cone.w>0 && sep2>=max(.04,power.w*power.w)){
+   float along=dot(view,cone.xyz),across=-dot(off,cone.xyz)/sep;
+   float amp2=along*along+across*across;
+   if(amp2<=cone.w*cone.w)continue;
+   float axis=atan2(along,across);
+   float halfAngle=acos(saturate(cone.w*rsqrt(amp2)));
+   float upper=min(theta+width,axis+halfAngle);
+   theta=max(theta,axis-halfAngle);
+   width=upper-theta;
+   if(width<=0)continue;
+  }
   float u=frac(float(hash93(i^a)&65535)/65536.+padding*.618033989);
   float t=clamp(center+sep*tan(theta+width*u),lo,hi);
   float3 samplePos=view*t,delta=src.xyz-samplePos;
@@ -174,6 +188,9 @@ float3 medium166(uint i,float3 p,float3 surface){
   float phase=.75/(4*3.14159265*pow(max(.25,1.25-dot(view,L)),1.5));
   float jac=width*(sep*sep+(t-center)*(t-center))/sep;
   float3 value=power.rgb*fall*fall*angle*jac*phase*sigma*exp(-sigma*(t-nearT+sqrt(q)))/max(q,max(.04,power.w*power.w));
+  // Narrow station beams scatter more visibly in suspended dust.
+  // Leave cockpit lights and point emitters unchanged.
+  value*=1+2*saturate(sunDir.w)*smoothstep(20,80,center)*smoothstep(.65,.94,cone.w);
   if(max(value.x,max(value.y,value.z))<.000001)continue;
   if(clear166(samplePos,.005,L,sqrt(q)-.005))scatter+=value;
  }
@@ -225,7 +242,7 @@ float access166(float3 p,float3 n,inout uint rng){
   float r=(j+rand93(rng))/12,phi=angle+j*2.39996323;
   float3 d=n*sqrt(1-r)+sqrt(r)*(cos(phi)*t+sin(phi)*cross(n,t));
   RayDesc ray={p+n*eps,eps,d,radius};
-  RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
   q.TraceRayInline(scene,0,255,ray);while(q.Proceed()){}
   if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT)blocked+=1-q.CommittedRayT()/radius;
  }

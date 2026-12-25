@@ -1,6 +1,14 @@
 # EDPT – Pathtracing in Elite Dangerous Odyssey
 
-## V182 - Lichtbudget und gemeinsames Weltgitter
+## V183 - Volumetrische Spots und Kachelauswahl
+
+V182-Worker beenden, V183/RR-1x.cmd starten. Die Spiel-DLL bleibt gleich. Zurueck mit V182/RR-1x.cmd. RR-1x-Voll.cmd hebt die Begrenzung auf. Live183.log nennt KachelIDs, Medium (Streuung aktiv, wenn mehr als 5 Prozent der Tiefenproben zwischen 20 und 1800 m liegen) und Fernspots (ausgewaehlte Kandidaten, keine Garantie fuer sichtbare Kegel).
+
+Nach den Nahlichtern erhalten bis zu 32 entfernte Spots im gemeinsamen Hangarbudget von 256 Vorrang. Die Streuung begrenzt das Abtastintervall auf den Schnitt mit dem Lichtkegel ausserhalb des regularisierten Lampenkerns. Enge Stationsspots erhalten als gestalterische Annahme bis zu dreifache Streuung. Die Geometrie prueft weiter die Sichtbarkeit. Separate Spieleffekte ohne erfasste Lichtquelle werden nicht rekonstruiert. Die drei markierten Kegel muessen live geprueft werden.
+
+V182 live, 130 aktive RR-1x-Intervalle im Hangarprofil, Median Worker 44,7 ms, DXR 29,28 ms, Gitter 6,915 ms, NGX 3,46 ms. V183 verwirft Kacheln ausserhalb des Spotsektors. Beispiel mit V179-Lichtern 0/1 von 48220 auf 43516 Eintraege. EDPT_REF183=1 deaktiviert diese Optimierung. 16 identische 4K-Bilder gegen diese Referenz und 16 identische Freiflug-Bilder gegen V182 mit V178-Lichtern 0/1. compare166.py testet die Ebenen gegen Punkte innerhalb von Lichtkegeln. Im gepaarten DXR-Test bei gleichen Listen lag der neue Shader im Median der Verhaeltnisse 0,74 Prozent ueber V182. Kein belegter Gesamtgewinn. Ziel 8 ms offen.
+
+## Archiv V182 - Lichtbudget und gemeinsames Weltgitter
 
 Alten Worker beenden und V182/RR-1x.cmd starten. F10 und F11 wie bisher. Die Spiel-DLL bleibt gleich. RayReconstruction.cmd verwendet standardmaessig vier Durchgaenge. Fuer den Vergleich RR-1x-Voll.cmd ohne Lichtlimit oder RR-1x-Gitter.cmd mit Limit und experimentell geteilten Vertices verwenden. Rueckweg ueber V181/RR-1x.cmd. predict166.dll und lights166.py zusammen aktualisieren (Export predict182).
 

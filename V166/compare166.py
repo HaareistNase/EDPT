@@ -4,7 +4,29 @@ from pathlib import Path
 import struct,time,statistics
 import lights166 as l
 
+def cone_test183():
+    # Project actual points inside random spot cones. No occupied tile may
+    # disappear, including points beyond the edges of the primary view.
+    rng=np.random.default_rng(183)
+    lamps=np.zeros((512,12),"f")
+    lamps[:,:3]=rng.uniform(-30,30,(512,3))
+    lamps[:,3]=rng.uniform(.5,100,512)
+    axis=rng.normal(size=(512,3))
+    axis/=np.linalg.norm(axis,axis=1)[:,None]
+    lamps[:,8:11]=axis
+    lamps[:,11]=rng.uniform(.15,.999,512)
+    h,v=l.cone183(lamps,60)
+    for _ in range(64):
+        direction=rng.normal(size=axis.shape)
+        direction/=np.linalg.norm(direction,axis=1)[:,None]
+        p=lamps[:,:3]+direction*(lamps[:,3]*rng.random(512))[:,None]
+        ok=np.flatnonzero(((axis*direction).sum(1)>=lamps[:,11])&(p[:,2]>.001))
+        xy=p[ok,:2]/p[ok,2:3]*[9,-9]/np.tan(np.pi/6)+[16,9]
+        x,y=np.clip(xy,0,[31,17]).astype(int).T
+        assert np.all(h[x,ok]&v[y,ok])
+
 def compare():
+    cone_test183()
     native=l._predict
     assert native is not None
     mem=bytearray(l.SIZE)
