@@ -1,4 +1,14 @@
-# EDPT V177 - Lokale Glanzlichter im Cockpit
+# EDPT V178 - Diagnose der Glanzlichter
+
+V165 war im Hangar ruhig. V166C flackerte bereits. V177 lief in allen 29 aktiven Intervallen mit vier Durchgaengen. Die Lichtzahlen wechselten zum Teil periodisch. Die Glanzhistorie von V177 bei 64 bzw. 80 Bytes je internem Pixel kollidierte mit der RR-Ausgabe im Bereich [64,82). Das erklaert keinen Fehler vor V177. V178 entfernt diesen Filter und misst ab Offset 96. Messung und Protokollierung kosten Zeit.
+
+Spiel-DLL wie in V177. Nur alten Worker beenden, V178/RayReconstruction.cmd starten und wie gewohnt F10 und F11 verwenden. Fuer die ersten 96 Weltbilder im Hangar moeglichst ruhig auf die markierten Rippen blicken. Die Diagnose verwendet bei vier Durchgaengen die ungefilterte Lampenkalibrierung. Rueckweg per Worker-Wechsel.
+
+Licht178.bin wird beim ersten Weltbild jedes Live-Starts neu angelegt. Es enthaelt maximal 96 lokale Lichtlisten mit Kameraprojektion, keine Bilddateien. GPU178.csv und Licht178.csv verwenden Laufschluessel und Anfragenummer. python -B analyse178.py wertet die letzte Aufnahme aus. GPU-Zeilen enthalten nach Schluessel, Anfrage, Durchgaengen und letzter Sample-Nummer je neun Mittelwerte fuer den Bildausschnitt der Rippen, das untere Bild und die Gesamtansicht. Gemessen werden Glanz aus Punkten, Spots, Instrumenten und Emissionsgruppen, Basis inkl. Sonne, indirektes Licht, diffuser Stationsanteil, HDR vor und nach RR. Die Messpunkte liegen auf einem festen 320 x 180 Raster. Die Bereiche verfolgen keine Objekte. Nach RR wird vor HUD-Komposition gemessen.
+
+Im Entwicklungsordner mit verify-Testdaten die lokale Lichtdatei bereitstellen. python -B sync.py --test --scene hangar --lamps178 0 1 wechselt zwischen den beiden gespeicherten Listen. Fuer kontrollierte Einzelvergleiche dieselbe Replay-Sequenz zweimal mit 0 0 und 1 1 ausfuehren. Zahlen sind nullbasierte Bildindizes. Die Geometrie im Replay bleibt die Testszene. Testdaten landen separat in TestLicht178.bin. Keine lokalen Aufnahmen ins Git aufnehmen.
+
+## Archiv V177 - Lokale Glanzlichter im Cockpit
 
 Im Hangar war V165 laut Live-Test ruhig, die Beleuchtung aber deutlich schlechter. V166C flackerte bereits. V177 verwendet deshalb die Beleuchtung von V176 und testet einen zeitlichen Filter im GPU-Shader. Die genaue Ursache ist noch offen.
 

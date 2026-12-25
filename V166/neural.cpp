@@ -144,11 +144,16 @@ int main(int argc,char**argv){
  fwrite("RDY1",1,4,stdout);fflush(stdout);
  const char* mode171=getenv("EDPT_WORLD_PASSES");
  const UINT passes171=mode171 && !strcmp(mode171,"1")?1u:mode171 && !strcmp(mode171,"2")?2u:4u;
- bool previousWorld177=false;
  UINT samples=0,sequence=0; float previous[28]{};
  Bridge73 bridge; UINT outputMode=0;
  ID3D12Resource* link164=nullptr;HANDLE share164=nullptr;
  bool live173=false;
+ constexpr UINT diagBytes178=320*180*36,diagOff178=96*2560*1440;
+ static_assert(82*2560*1440<=diagOff178 && diagOff178+diagBytes178<=100*N);
+ static_assert(8192+diagBytes178<N*4 && groups167*4<=8192);
+ const char* trace178=getenv("EDPT_TRACE178");
+ ofstream log178;
+ if(trace178){log178.open("GPU178.csv",ios::app);log178.precision(9);}
  unsigned char* mapped103=nullptr;
  Return167* frame167=nullptr;
  bool prepared167=false,reset167=false;
@@ -297,6 +302,8 @@ int main(int argc,char**argv){
   if(samples<16777215u) ++samples;
   frames++;
   bool active16=prepared167;
+  unsigned long long req178=0;
+  if(active16)memcpy(&req178,mapped103,8);
   prepared167=false;
   if(active16){
    if(reset167)camera.pad=0;
@@ -316,15 +323,12 @@ int main(int argc,char**argv){
   }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
-  if(active16 && previousWorld177 && camera.pad && !getenv("EDPT_RAW177"))camera.m|=8192;
-  previousWorld177=active16;
   if(active16 && passes171==1){camera.m|=512;if(getenv("EDPT_TEST176"))camera.m|=4096;}
   UINT passes165=active16?passes171:1;
   for(UINT sample165=0;sample165<passes165;sample165++){
    if(sample165){
-    // Preserve the previous world camera for gloss reprojection.
-    // Extra samples have zero camera motion for RR.
-    camera.m=(camera.m&~4u)|16384u;
+    camera.m|=32768;
+    memcpy(camera.prev,camera.endpoints,64);camera.m&=~4u;
     camera.pad=sequence++;
    }
   l->SetPipelineState(pso);l->SetComputeRootSignature(root);
@@ -360,6 +364,7 @@ int main(int argc,char**argv){
   barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;barrier.Transition={out,0,ua,D3D12_RESOURCE_STATE_COPY_SOURCE};
   l->ResourceBarrier(1,&barrier);if(mapped103){
    l->CopyBufferRegion(read,0,out,O*4,groups167*4);
+   if(active16 && trace178)l->CopyBufferRegion(read,8192,out,diagOff178,diagBytes178);
    if(!bridge.available(*frame167,event))return 7;
    bridge.record(l,out,bridgeOffset,true);
   }else if(outputMode==0||outputMode==2)l->CopyBufferRegion(read,0,out,bridgeOffset,O*4);
@@ -377,6 +382,25 @@ int main(int argc,char**argv){
   if(outputMode)bridge.publish(q);
   void*m; OK(read->Map(0,nullptr,&m));
   if(mapped103){
+   if(active16 && trace178 && log178){
+    const float* diag=(const float*)((char*)m+8192);
+    // Luminance means for the marked ribs, cockpit, and the complete frame.
+    double sums[3][9]={};int sizes[3]={};
+    for(int y=0;y<180;y++)for(int x=0;x<320;x++){
+     bool ribs=x>=182 && x<192 && y>=119 && y<126;
+     for(int zone=ribs?0:(y>=110?1:2);zone<3;zone++){
+      ++sizes[zone];
+      for(int k=0;k<9;k++){
+       float value=diag[(y*320+x)*9+k];
+       if(isfinite(value))sums[zone][k]+=value;
+      }
+     }
+    }
+    log178<<trace178<<','<<req178<<','<<passes165<<','<<camera.pad;
+    for(int z=0;z<3;z++)for(int j=0;j<9;j++)
+     log178<<','<<sums[z][j]/sizes[z]/(j==8?1:passes165);
+    log178<<endl;
+   }
    UINT hit=0,worldCount=0;
    for(UINT i=0;i<groups167;++i){
     UINT v=static_cast<UINT*>(m)[i];

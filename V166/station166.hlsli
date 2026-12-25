@@ -10,7 +10,10 @@ bool clear166(float3 p,float eps,float3 d,float reach){
  if(reach<=eps)return false;
  return shadow168(eye166()+ship166(p),ship166(d),eps,reach)>.5;
 }
+// Diagnostics only. All terms are linear, before RR, and leave the shading intact.
 static float3 gloss177=0;
+static float4 terms178=0;
+float lum178(float3 c){return dot(c,float3(.2126,.7152,.0722));}
 float3 lit166(float3 flux,Mat m,float3 p,float3 N,float3 L,float3 V,float specScale=1,float angularVariance=0){
  #ifdef SINGLE172
  if((mode&4096) && p.z<=10)specScale=0;
@@ -85,7 +88,12 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
 #ifdef SINGLE172
   if(cone.w>0 && p.z<=10)specScale+=asfloat(surface16.Load(emitter166+12));
 #endif
-  if(clear166(p+n*eps,eps,normalize(raydir),reach))sum+=lit166(flux,m,p,n,L,V,specScale);
+  if(clear166(p+n*eps,eps,normalize(raydir),reach)){
+   float3 before178=gloss177;
+   sum+=lit166(flux,m,p,n,L,V,specScale);
+   if(cone.w>0)terms178.y+=lum178(gloss177-before178);
+   else terms178.x+=lum178(gloss177-before178);
+  }
  }
  return sum;
 }
@@ -190,11 +198,17 @@ float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps){
 float3 station166(Mat mat,float3 pointLocal,float3 normalLocal,float3 V,bool primary){
  float3 p=view166(pointLocal-eye166()),n=view166(normalLocal),v=view166(V);
  float eps=mat.rid?.0002:max(.0001,p.z*.002);
- gloss177=0;
+ gloss177=0;terms178=0;
  float3 result=lamps166(mat,p,n,v,eps);
  if(!mat.rid&&!primary)result+=ambient166(mat,p,n);
+ float3 lamp178=gloss177;
  if(primary&&p.z<10)result+=instrument166(mat,p,n,v,eps);
- if(primary)result+=emission166(mat,p,n,v,eps);
+ if(primary){
+  terms178.z=lum178(gloss177-lamp178);
+  float3 prior178=gloss177;
+  result+=emission166(mat,p,n,v,eps);
+  terms178.w=lum178(gloss177-prior178);
+ }
  return result;
 }
 

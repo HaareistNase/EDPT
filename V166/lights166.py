@@ -127,12 +127,16 @@ def predict170(lights,lists,geometry,e):
 def mean170(rgb):
     return (rgb[:,:,0]+rgb[:,:,1]+rgb[:,:,2])/3
 
+# Diagnostics never adjust lamp values. One record per shared request.
+_gain178={}
+_record178=0
 def subtract170(lights,predicted,depth,e,base,history,kind):
     if history is not None and _predict is not None:
         ratios=np.empty(57600)
         n=_native.ratios175(*pointers175(predicted,base,e,depth,ratios))
         factor=np.clip(np.percentile(ratios[:n],35),1e-6,.02) if n>100 else 1/(256*4*np.pi)
         factor=history.update(kind,factor,n)
+        _gain178[kind]=float(factor)
         lights[:,4:7]*=factor
         _native.subtract175(*pointers175(predicted,base,e),ctypes.c_double(factor))
         return e
@@ -141,6 +145,7 @@ def subtract170(lights,predicted,depth,e,base,history,kind):
     ok=(pred>1)&(obs>.0001)&(obs<5)&(depth>0)
     factor=np.clip(np.percentile(obs[ok]/pred[ok],35),1e-6,.02) if ok.sum()>100 else 1/(256*4*np.pi)
     if history is not None:factor=history.update(kind,factor,int(ok.sum()))
+    _gain178[kind]=float(factor)
     lights[:,4:7]*=factor
     return np.maximum(0,e-predicted*factor*base)
 def direction(bits):
@@ -355,12 +360,16 @@ def prepare(mem,cam,fixture=None,history=None):
         native=history is not None and _predict is not None
         jobs.append(_pool169.submit(sectors173 if native else emitters,surface,fov))
         jobs.append(_pool169.submit(spill,mem,surface,fov,native))
+        _gain178.clear()
         data=decode(raw)
         points=data[data[:,11]==0]
         spots=data[data[:,11]>0]
         jobs.append(_pool169.submit(tiles,points,fov,320/180,native))
         jobs.append(_pool169.submit(tiles,spots,fov,320/180,native))
-        return _assemble(mem,surface,points,spots,fov,jobs,history)
+        result=_assemble(mem,surface,points,spots,fov,jobs,history)
+        if os.getenv('EDPT_TRACE178'):
+            trace178(mem,raw,cam,data)
+        return result
     finally:
         if jobs:wait(jobs)
 
@@ -428,3 +437,25 @@ def _assemble(mem,surface,points,spots,fov,jobs,history):
     struct.pack_into('<I',mem,OUTPUT,len(packet))
     mem[OUTPUT+4:OUTPUT+4+len(packet)]=packet
     return f'Punkte {len(points)} Spots {len(spots)} HUD-Lichter {groups} Proben {np.count_nonzero(table[:,0,0])}'
+
+
+def trace178(mem,raw,cam,data):
+    global _record178
+    run=os.environ['EDPT_TRACE178']
+    req=struct.unpack_from('<Q',mem)[0]
+    batches=[];pos=0
+    while pos+232<=len(raw):
+        stride,n=struct.unpack_from('<II',raw,pos)
+        if stride not in (32,48,112) or n>16384 or pos+232+n*stride>len(raw):break
+        batches.append((stride,n))
+        pos+=232+n*stride
+    counts=[sum(n for stride,n in batches if stride==s) for s in (32,48,112)]
+    near=np.linalg.norm(data[:,:3],axis=1)<data[:,3]+10
+    spots=data[:,11]>0
+    row=[run,req,len(batches),*counts,len(data)-spots.sum(),spots.sum(),(near&~spots).sum(),(near&spots).sum(),_gain178.get('P',0),_gain178.get('S',0)]
+    with open('Licht178.csv','a') as f:print(*row,sep=',',file=f)
+    # Bounded replay of lamp batches and projection, no frame or player data.
+    if _record178<96:
+        with open(os.getenv('EDPT_CAPTURE178','Licht178.bin'),'wb' if not _record178 else 'ab') as f:
+            f.write(struct.pack('<QQI',int(run),req,pos));f.write(cam[:64]);f.write(raw[:pos])
+        _record178+=1

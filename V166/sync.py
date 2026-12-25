@@ -17,6 +17,7 @@ class Current:
  note='live'
  def update(self,cam):return self.value
 def main():
+ os.environ['EDPT_TRACE178']=str(time.time_ns())
  ap=argparse.ArgumentParser()
  ap.add_argument('--scale',type=int,choices=(5,),default=5)
  ap.add_argument('--depth',type=int,choices=range(1,9),default=4)
@@ -24,8 +25,18 @@ def main():
  ap.add_argument('--sign',type=int,choices=(-1,1),default=-1)
  ap.add_argument('--check',action='store_true')
  ap.add_argument('--test',action='store_true')
+ ap.add_argument('--lamps178',nargs=2,type=int,metavar=('A','B'))
  ap.add_argument('--dlss',choices=('rr','sr'),default='rr')
  a=ap.parse_args()
+ pair178=None
+ if a.test:os.environ['EDPT_CAPTURE178']='TestLicht178.bin'
+ if a.lamps178:
+  if not a.test:ap.error('--lamps178 requires isolated --test')
+  from analyse178 import records
+  saved=list(records(Path('Licht178.bin')))
+  if not all(0<=i<len(saved) for i in a.lamps178):ap.error('invalid lamp index')
+  pair178=[saved[i][3] for i in a.lamps178]
+  counter178=0
  if a.dlss!='off':
   if a.scale!=5:ap.error('DLSS requires 4K output')
   run.Native103.binary='neural.exe'
@@ -65,7 +76,7 @@ def main():
    if g.p.stdout.read(4)!=b'MAP1':raise RuntimeError('Bildkanal')
    g.mapped103=True
    r.draw(run.camera94(),depth=a.depth,history=False)
-   print('Bildkanal aktiv | V17.5 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
+   print('Bildkanal aktiv | V17.8 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
    print("Lichtberechnung", "C++" if lights166._predict else "Python", flush=True)
    timings=[]
    # Validate the first frame synchronously. Then allow the game to submit HUD
@@ -122,6 +133,9 @@ def main():
        if prior!=(key,f-1) or not world169 or exposure173 is None:
         exposure173=lights166.Exposure173()
        exposure173.trace.clear()
+      if pair178 and world169:
+       fixture166=pair178[counter178%2]
+       counter178+=1
       info166=lights166.prepare(mem,cam,fixture166,exposure173)
       if exposure173:
        info166+=' Gain '+str(exposure173.trace)
@@ -154,13 +168,13 @@ def main():
       msg+=' | '+('Scene.V1 fehlt - F10 pruefen' if isinstance(snapshot,str) else 'Kamera vorhanden - F11 / HUD / Meshes pruefen')
      stats='GPU-Textur 4K' if count else 'keine Ausgabe'
      line=f'{time.ctime()} {msg} | Samples {passes171} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | {info166} | Welt {world169} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} {err}'
-     line+=' | Glanz '+('Test' if os.getenv('EDPT_TEST176') else 'Roh' if os.getenv('EDPT_RAW177') else 'Stabil')
+     line+=' | V178 ungefiltert '+os.environ['EDPT_TRACE178']
      if timings:
       prep,draw,total,gpu,ready,grid,rays,ngx,output=np.mean(timings,axis=0)*1000
       line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms | Gitter {grid:.2f} DXR {rays:.2f} NGX {ngx:.2f} Ausgabe {output:.2f} ms'
       timings.clear()
      print(line,flush=True)
-     with open('Test177.log' if a.test else 'Live177.log','a') as log:print(line,file=log)
+     with open('Test178.log' if a.test else 'Live178.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
  finally:r.close();close(lock)
 if __name__=='__main__':

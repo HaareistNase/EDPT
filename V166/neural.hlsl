@@ -446,37 +446,6 @@ void half4store(uint off,float4 val){
  uint4 q=f32tof16(clamp(val,-65000,65000));pixels.Store2(off,q.xz|(q.yw<<16));
 }
 
-// Two disjoint 16-byte histories in the output UAV above the RR planes.
-// Parity changes once per captured world, never between RR subsamples.
-float3 stable177(uint index,float3 p,float3 n,uint rid,float3 current){
- uint dst=(mode&2)?80:64;
- float z=dot(p-eye166(),farH.xyz);
- float3 filtered=current;
- if(z>0 && z<10 && all(isfinite(current))){
-  if((mode&8192) && oldNear.w>0){
-   float3 rel=p-(oldNear.xyz-oldFar.xyz)/oldNear.w;
-   float oz=dot(rel,oldFar.xyz);
-   float2 clip=float2(dot(oldX.xyz,rel)/dot(oldX.xyz,oldX.xyz),dot(oldY.xyz,rel)/dot(oldY.xyz,oldY.xyz))/max(.001,oz);
-   float2 prev=(clip*float2(.5,-.5)+.5)*float2(2560,1440);
-   float2 shift=prev-(float2(index%2560,index/2560)+.5);
-   if(oz>.001 && all(prev>=0) && all(prev<float2(2560,1440)) && dot(shift,shift)<36){
-    uint2 xy=uint2(prev);
-    uint4 h=pixels.Load4((144-dst)*A+16*(xy.y*2560+xy.x));
-    float3 normal=float3(h.w&255,(h.w>>8)&255,(h.w>>16)&255)/127.5-1;
-    if((h.w>>24)==rid && abs(asfloat(h.z)-oz)<max(.002,.003*oz) && dot(normalize(normal),n)>.997){
-     float3 last=f16tof32(uint3(h.x&65535,h.x>>16,h.y&65535));
-     float keep=.84*(1-smoothstep(1.,6.,length(shift)));
-     filtered=lerp(current,last,keep);
-    }
-   }
-  }
-  uint3 q=uint3(round(saturate(n*.5+.5)*255));
-  half4store(dst*A+16*index,float4(filtered,0));
-  pixels.Store2(dst*A+16*index+8,uint2(asuint(z),q.x|(q.y<<8)|(q.z<<16)|(rid<<24)));
- }else pixels.Store(dst*A+16*index+8,0);
- return filtered;
-}
-
 [numthreads(8,8,1)]
 void main(uint3 k:SV_DispatchThreadID){
 
@@ -487,6 +456,10 @@ void main(uint3 k:SV_DispatchThreadID){
   float3 c=float3(f16tof32(raw.x&65535),f16tof32(raw.x>>16),f16tof32(raw.y&65535));
   if(!all(isfinite(c)))c=0;c=max(0,c);
 
+  if((mode&256) && all(k.xy%12==6)){
+   uint j=(k.y/12)*320+k.x/12;
+   pixels.Store(96*A+j*36+32,asuint(lum178(c)));
+  }
   // Unjittered hit IDs are telemetry only. Every pixel is written.
   float2 ndc=(float2(k.xy)+.5)*float2(2./3840,-2./2160)+float2(-1,1);
   float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
@@ -515,6 +488,7 @@ void main(uint3 k:SV_DispatchThreadID){
   pixels.Store(i*4,rgb.x|(rgb.y<<8)|(rgb.z<<16)|(label<<24));return;
  }
  uint index=k.y*2560+k.x;
+ float3 base178=0,indirect178=0,diff178=0;
  uint depth=opts()&15;
  uint scramble=hash93(index^hash93((opts()>>4)&511u));
  uint rng=hash93(scramble^hash93(padding));
@@ -606,6 +580,7 @@ void main(uint3 k:SV_DispatchThreadID){
 #else
   if(light>0)c+=vis*brdf(albedo,n,-d,l)*sunRGB.rgb*sunRGB.w;
 #endif
+  base178=c;
 #ifdef SINGLE172
   if(depth){
    float3 bounce172=access*lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth,rng,flags);
@@ -629,9 +604,10 @@ void main(uint3 k:SV_DispatchThreadID){
   else if(opts()&16384)c+=indirect*glossy(p,n,face,-d,albedo,index,flags);
 
   if(mode&256){
-   float3 direct177=station166(albedo,p,n,-d,true);
-   float3 filtered177=stable177(index,p,n,albedo.rid,gloss177);
-   c+=direct177+(filtered177-gloss177);
+   indirect178=c-base178;
+   float3 light178=station166(albedo,p,n,-d,true);
+   diff178=light178-gloss177;
+   c+=light178;
    c=medium166(index,view166(p-eye166()),c);
   }
   if(any(glow>0))flags|=16;
@@ -641,7 +617,7 @@ void main(uint3 k:SV_DispatchThreadID){
  float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
  float z=dot(p-eye,farH.xyz);
  float2 motion=0;
- if(hit&&!(mode&16384)&&padding>0&&oldNear.w>0){
+ if(hit&&padding>0&&oldNear.w>0){
   float3 rel=p-(oldNear.xyz-oldFar.xyz)/oldNear.w;
   float oldZ=dot(rel,oldFar.xyz);
   if(oldZ>.001){
@@ -651,16 +627,23 @@ void main(uint3 k:SV_DispatchThreadID){
  }
  c=hit?glow+tr*c:0;
  if(!hit && (mode&256)){
-  pixels.Store(((mode&2)?80:64)*A+16*index+8,0);
   c=glow+tr*sky166C(d,0,false);
   // Infinite distance has rotation but no translational parallax.
   float oz=dot(d,oldFar.xyz);
-  if(!(mode&16384) && padding>0 && oldNear.w>0 && oz>.001){
+  if(padding>0 && oldNear.w>0 && oz>.001){
    float2 clip=float2(dot(oldX.xyz,d)/dot(oldX.xyz,oldX.xyz),dot(oldY.xyz,d)/dot(oldY.xyz,oldY.xyz))/oz;
    motion=(clip*float2(.5,-.5)+.5)*float2(2560,1440)-(float2(k.xy)+.5+jitter);
   }
  }
  if(!all(isfinite(c)))c=0;
+ // RR owns [64*A,82*A). Sample a fixed 320x180 grid in a separate range.
+ if((mode&256) && all(k.xy%8==4)){
+  uint addr178=96*A+36*((k.y/8)*320+k.x/8);
+  float4 t=hit?terms178:0;
+  float4 l=float4(lum178(base178),lum178(indirect178),lum178(diff178),lum178(c));
+  if(mode&32768){t+=asfloat(pixels.Load4(addr178));l+=asfloat(pixels.Load4(addr178+16));}
+  pixels.Store4(addr178,asuint(t));pixels.Store4(addr178+16,asuint(l));
+ }
  half4store(16*A+8*index,float4(max(c,0),1));
  pixels.Store(24*A+4*index,asuint(hit?saturate(1/(nearH.w*max(.0001,z))):0.));
  uint2 mv=f32tof16(clamp(motion,-4096,4096));pixels.Store(28*A+4*index,mv.x|(mv.y<<16));

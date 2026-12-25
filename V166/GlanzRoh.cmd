@@ -1,4 +1,3 @@
 @echo off
-setlocal
-set EDPT_RAW177=1
+rem V178 runs without the V177 temporal filter in every mode.
 call "%~dp0RR-1x.cmd" %*
