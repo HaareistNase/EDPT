@@ -144,6 +144,7 @@ int main(int argc,char**argv){
  fwrite("RDY1",1,4,stdout);fflush(stdout);
  const char* mode171=getenv("EDPT_WORLD_PASSES");
  const UINT passes171=mode171 && !strcmp(mode171,"1")?1u:mode171 && !strcmp(mode171,"2")?2u:4u;
+ bool previousWorld177=false;
  UINT samples=0,sequence=0; float previous[28]{};
  Bridge73 bridge; UINT outputMode=0;
  ID3D12Resource* link164=nullptr;HANDLE share164=nullptr;
@@ -315,11 +316,15 @@ int main(int argc,char**argv){
   }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
+  if(active16 && previousWorld177 && camera.pad && !getenv("EDPT_RAW177"))camera.m|=8192;
+  previousWorld177=active16;
   if(active16 && passes171==1){camera.m|=512;if(getenv("EDPT_TEST176"))camera.m|=4096;}
   UINT passes165=active16?passes171:1;
   for(UINT sample165=0;sample165<passes165;sample165++){
    if(sample165){
-    memcpy(camera.prev,camera.endpoints,64);camera.m&=~4u;
+    // Preserve the previous world camera for gloss reprojection.
+    // Extra samples have zero camera motion for RR.
+    camera.m=(camera.m&~4u)|16384u;
     camera.pad=sequence++;
    }
   l->SetPipelineState(pso);l->SetComputeRootSignature(root);

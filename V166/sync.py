@@ -154,12 +154,13 @@ def main():
       msg+=' | '+('Scene.V1 fehlt - F10 pruefen' if isinstance(snapshot,str) else 'Kamera vorhanden - F11 / HUD / Meshes pruefen')
      stats='GPU-Textur 4K' if count else 'keine Ausgabe'
      line=f'{time.ctime()} {msg} | Samples {passes171} | {g.size[0]}x{g.size[1]} {a.dlss} {r.name} {light.note} | {info166} | Welt {world169} | DXR-Gitterpixel ca. {(g.hit>>1) if count else 0} | {stats} | Anfragen {requests} Antworten {count} | angewendet {applied-prev} | unterdrueckte Draws zuletzt {skipped} {err}'
+     line+=' | Glanz '+('Test' if os.getenv('EDPT_TEST176') else 'Roh' if os.getenv('EDPT_RAW177') else 'Stabil')
      if timings:
       prep,draw,total,gpu,ready,grid,rays,ngx,output=np.mean(timings,axis=0)*1000
       line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms | Gitter {grid:.2f} DXR {rays:.2f} NGX {ngx:.2f} Ausgabe {output:.2f} ms'
       timings.clear()
      print(line,flush=True)
-     with open('Test176.log' if a.test else 'Live176.log','a') as log:print(line,file=log)
+     with open('Test177.log' if a.test else 'Live177.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
  finally:r.close();close(lock)
 if __name__=='__main__':

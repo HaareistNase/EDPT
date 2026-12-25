@@ -10,7 +10,8 @@ bool clear166(float3 p,float eps,float3 d,float reach){
  if(reach<=eps)return false;
  return shadow168(eye166()+ship166(p),ship166(d),eps,reach)>.5;
 }
-float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V,float specScale=1,float angularVariance=0){
+static float3 gloss177=0;
+float3 lit166(float3 flux,Mat m,float3 p,float3 N,float3 L,float3 V,float specScale=1,float angularVariance=0){
  #ifdef SINGLE172
  if((mode&4096) && p.z<=10)specScale=0;
  #endif
@@ -25,7 +26,9 @@ float3 lit166(Mat m,float3 p,float3 N,float3 L,float3 V,float specScale=1,float 
  float visibility=.5/max(.00001,nl*sqrt(a2+(1-a2)*nv*nv)+nv*sqrt(a2+(1-a2)*nl*nl));
  float lh=saturate(dot(L,h)),edge=2*r*lh*lh-.5;
  float diffuse=(1+edge*pow(1-nv,5))*(1+edge*pow(1-nl,5));
- return nl*(m.diffuse*(1-F)*diffuse+specScale*F*distributionA2*visibility/max(1e-9,den*den));
+ float3 spec=nl*specScale*F*distributionA2*visibility/max(1e-9,den*den);
+ gloss177+=flux*spec;
+ return flux*(nl*m.diffuse*(1-F)*diffuse+spec);
 }
 float3 cell166(int2 xy,uint layer,float3 n){
  uint index=layer*576+clamp(xy.y,0,17)*32+clamp(xy.x,0,31);
@@ -82,7 +85,7 @@ float3 lamps166(Mat m,float3 p,float3 n,float3 V,float eps){
 #ifdef SINGLE172
   if(cone.w>0 && p.z<=10)specScale+=asfloat(surface16.Load(emitter166+12));
 #endif
-  if(clear166(p+n*eps,eps,normalize(raydir),reach))sum+=flux*lit166(m,p,n,L,V,specScale);
+  if(clear166(p+n*eps,eps,normalize(raydir),reach))sum+=lit166(flux,m,p,n,L,V,specScale);
  }
  return sum;
 }
@@ -117,7 +120,7 @@ float3 emission166(Mat m,float3 p,float3 n,float3 V,float eps){
       variance=min(.0001,.0625*dot(min(power,peak),w)/max(1e-6,dot(peak,w)));
     }
 #endif
-    sum+=min(power,peak)*lit166(m,p,n,l,V,1,variance);
+    sum+=lit166(min(power,peak),m,p,n,l,V,1,variance);
   }
  }
  return sum;
@@ -179,7 +182,7 @@ float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps){
   float3 l=delta/dist;
   if(dot(l,n)<=0)continue;
   if(clear166(p+n*eps,eps,l,dist-eps))
-   sum+=lit166(m,p,n,l,V)*asfloat(surface16.Load3(addr+32+j*32))/(3.14159265*(dist*dist+src.w));
+   sum+=lit166(asfloat(surface16.Load3(addr+32+j*32))/(3.14159265*(dist*dist+src.w)),m,p,n,l,V);
  }
  return sum;
 }
@@ -187,6 +190,7 @@ float3 instrument166(Mat m,float3 p,float3 n,float3 V,float eps){
 float3 station166(Mat mat,float3 pointLocal,float3 normalLocal,float3 V,bool primary){
  float3 p=view166(pointLocal-eye166()),n=view166(normalLocal),v=view166(V);
  float eps=mat.rid?.0002:max(.0001,p.z*.002);
+ gloss177=0;
  float3 result=lamps166(mat,p,n,v,eps);
  if(!mat.rid&&!primary)result+=ambient166(mat,p,n);
  if(primary&&p.z<10)result+=instrument166(mat,p,n,v,eps);

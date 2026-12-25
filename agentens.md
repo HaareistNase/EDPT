@@ -2,7 +2,15 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## V176 - Sichtbarkeit von Glanzlichtern
+## V177 - Lokale Glanzlichter im Cockpit
+
+Im Hangar war V165 laut Live-Test ruhig, die Beleuchtung aber deutlich schlechter. V166C flackerte bereits. V177 verwendet deshalb die Beleuchtung von V176 und testet einen zeitlichen Filter im GPU-Shader. Die genaue Ursache ist noch offen.
+
+Von V165 aus Elite und Worker beenden. Im Ordner V177 zuerst LiveAktivieren.cmd starten, danach RR-1x.cmd, Elite, F10 und F11. Bei aktiver V177-DLL zum direkten Vergleich nur den Worker beenden und GlanzRoh.cmd starten. Beide Varianten verwenden RR-1x. Glanztest.cmd deaktiviert den lokalen Glanz im Nahbereich zur Diagnose. Live177.log unterscheidet Stabil, Roh und Test. Zurueck zu V165 bei geschlossenem Spiel mit ZurueckZuV165.cmd und dem V165-Worker.
+
+Der Filter trennt den direkten Glanz aus Punktlichtern, Spots, Instrumenten und Emissionsgruppen vom diffusen Anteil. Zwei Bereiche im GPU-Ausgabepuffer speichern Farbe, Tiefe, Normale und Material-ID. Die Kamera projiziert nahe Treffer ins vorige Bild. Bei passender Oberflaeche und ruhigem Blick bleiben 84 Prozent des letzten gefilterten Glanzes erhalten. Ab sechs internen Pixeln Bewegung entfaellt die Historie. Wechsel von Material, Tiefe und Normale verwerfen unpassende Werte. Der D3D11-Test prueft einen synthetischen Sprung von 10 auf 0 und die drei Ablehnungsfaelle. Direkte Sonne, indirekte Pfade und HUD-Ausgabe werden nicht zeitlich gefiltert durch diesen Schritt. Echte Lichtwechsel koennen nachleuchten. Objektbewegung ohne Kamerabewegung wird nur ueber den Oberflaechenvergleich erkannt.
+
+## Archiv V176 - Sichtbarkeit von Glanzlichtern
 
 V175 flackert laut Live-Test weiterhin. Alle 20 aktiven Logintervalle liefen im Profil station space. Das Log identifiziert keine einzelne Lichtquelle. Bei nahen Sonnenreflexen im Integrationsbereich wird die Sichtbarkeit jetzt pro Richtung der Sonnenscheibe getestet. Das kann bis zu 12 weitere Schattenstrahlen je betroffenem Pixel kosten. GPU-Test mit teilweiser Verdeckung und Weltraum-Replay bestanden. Live-Ergebnis offen.
 
