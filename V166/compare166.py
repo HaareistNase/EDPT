@@ -13,6 +13,13 @@ def compare():
     assert len(surface)==2560*1440*28
     mem[l.SURFACE:l.SURFACE+len(surface)]=surface
     volumes=Path('verify/volumes.bin').read_bytes()
+    # Replay an otherwise valid b2 and light batch with an auxiliary viewport.
+    stride,num=struct.unpack_from('<II',volumes)
+    aux=bytearray(volumes[:232+stride*num])
+    assert len(l.decode(aux))>0
+    struct.pack_into('<4f',aux,24,256,256,1/256,1/256)
+    assert l.decode(aux).shape==(0,12)
+    np.testing.assert_array_equal(l.decode(aux+volumes+aux),l.decode(volumes))
     # Synthetic HUD energy also exercises both native unsigned float formats.
     struct.pack_into('<I',mem,l.HUD,1)
     hud=np.frombuffer(mem,'<u4',259200,l.HUD+4).reshape(2,270,480)

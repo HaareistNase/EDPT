@@ -1,4 +1,12 @@
-# EDPT V178 - Diagnose der Glanzlichter
+# EDPT V179 - Lichtlisten der Hauptansicht
+
+Von V178 aus nur den Worker beenden und V179/RayReconstruction.cmd (vier Durchgaenge) oder V179/RR-1x.cmd starten. Spiel-DLL unveraendert. Live179.log zaehlt Lichtbatches der Hauptansicht und verworfene Nebenansichten. Die Diagnoseformate und Dateinamen Licht178.bin, Licht178.csv und GPU178.csv bleiben im jeweiligen Versionsordner erhalten.
+
+Im All enthielten 96 V178-Aufnahmen 342 Lichtbatches mit 3840 x 2160 und 169 mit 256 x 256. Die Nebenansichten hatten wechselnde Blickrichtungen. Ihre Lichtpositionen wurden bisher in deren eigenen Kameraraum transformiert und dort wie Lichtquellen der Hauptkamera behandelt. lights166.decode prueft jetzt die Zielabmessungen in VS b2 vor Transformation, Kalibrierung, Kachellisten und Schattierung. Die feste Groesse gilt fuer die aktuelle 4K-Ausgabe, unabhaengig von der internen RR-Aufloesung. Bei anderen Ausgabeformaten muss sie mit dem Hauptziel abgeglichen werden. Kein zeitlicher Glanzfilter.
+
+Kontrollversuch im Entwicklungsordner mit den lokalen V178-Aufnahmen und python -B sync.py --test --scene space --lamps178 74 75 bei vier Durchgaengen. Im identischen Replay sank der Median der acht Glanzverhaeltnisse A/B fuer Punktlichter im Rippenausschnitt von 464,66 auf 1,001. Das ist keine Messung der gesamten Bildhelligkeit. In allen 96 Aufnahmen bleiben 30 nahe Lichter der Hauptansicht. Die Spielaufnahme fuer V179 steht noch aus.
+
+## Archiv V178 - Diagnose der Glanzlichter
 
 V165 war im Hangar ruhig. V166C flackerte bereits. V177 lief in allen 29 aktiven Intervallen mit vier Durchgaengen. Die Lichtzahlen wechselten zum Teil periodisch. Die Glanzhistorie von V177 bei 64 bzw. 80 Bytes je internem Pixel kollidierte mit der RR-Ausgabe im Bereich [64,82). Das erklaert keinen Fehler vor V177. V178 entfernt diesen Filter und misst ab Offset 96. Messung und Protokollierung kosten Zeit.
 

@@ -161,7 +161,7 @@ def direction(bits):
     return v/np.linalg.norm(v,axis=1)[:,None]
 
 
-def decode(raw):
+def decode(raw,views=None):
     pos=0
     records=[]
     while pos+232<=len(raw):
@@ -170,6 +170,12 @@ def decode(raw):
         b=np.frombuffer(raw,'<f4',56,pos+8).reshape(14,4)
         v=np.frombuffer(raw,'<f4',count*size//4,pos+232).reshape(count,size//4)
         pos+=232+size*count
+        # VS b2 row 1 is the render extent, not the RR input size.
+        # Auxiliary views share the same light shaders and near plane.
+        # Reject them before any coordinate conversion, fits or tile lists.
+        main=b[1,0]==3840 and b[1,1]==2160
+        if views is not None:views[0 if main else 1]+=1
+        if not main:continue
         r=b[2:5,:3]
         if not np.allclose(r@r.T,np.eye(3),atol=.001) or not np.isclose(b[12,3],.025):continue
         point=size==32
@@ -361,7 +367,8 @@ def prepare(mem,cam,fixture=None,history=None):
         jobs.append(_pool169.submit(sectors173 if native else emitters,surface,fov))
         jobs.append(_pool169.submit(spill,mem,surface,fov,native))
         _gain178.clear()
-        data=decode(raw)
+        views=[0,0]
+        data=decode(raw,views)
         points=data[data[:,11]==0]
         spots=data[data[:,11]>0]
         jobs.append(_pool169.submit(tiles,points,fov,320/180,native))
@@ -369,7 +376,7 @@ def prepare(mem,cam,fixture=None,history=None):
         result=_assemble(mem,surface,points,spots,fov,jobs,history)
         if os.getenv('EDPT_TRACE178'):
             trace178(mem,raw,cam,data)
-        return result
+        return result+f' Hauptansicht {views[0]} Nebenansicht verworfen {views[1]}'
     finally:
         if jobs:wait(jobs)
 
