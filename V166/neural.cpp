@@ -58,7 +58,8 @@ int main(int argc,char**argv){
  D3D12_ROOT_SIGNATURE_DESC rd={6,params};
  ID3DBlob*blob;OK(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr));
  ID3D12RootSignature*root;OK(d->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)));
- ifstream sh(EDPT_SHADER,ios::binary);vector<char> code((istreambuf_iterator<char>(sh)),{});
+ const char* rr172=getenv("EDPT_WORLD_PASSES");
+ ifstream sh(rr172 && !strcmp(rr172,"1")?"single172.bin":EDPT_SHADER,ios::binary);vector<char> code((istreambuf_iterator<char>(sh)),{});
  D3D12_COMPUTE_PIPELINE_STATE_DESC pd={root,{code.data(),code.size()}};
  ID3D12PipelineState*pso;OK(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pso)));
  ifstream counter("count167.bin",ios::binary);
@@ -294,6 +295,7 @@ int main(int argc,char**argv){
   }
   // Four jittered samples of the same captured scene. Only the first has camera motion.
   if(active16)camera.m|=256;
+  if(active16 && passes171==1)camera.m|=512;
   UINT passes165=active16?passes171:1;
   for(UINT sample165=0;sample165<passes165;sample165++){
    if(sample165){

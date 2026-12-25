@@ -64,7 +64,7 @@ def main():
    if g.p.stdout.read(4)!=b'MAP1':raise RuntimeError('Bildkanal')
    g.mapped103=True
    r.draw(run.camera94(),depth=a.depth,history=False)
-   print('Bildkanal aktiv | V17.1 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
+   print('Bildkanal aktiv | V17.2 GPU-Rueckweg bereit. Im Cockpit F10, dann F11.',flush=True)
    print("Lichtberechnung", "C++" if lights166._predict else "Python", flush=True)
    timings=[]
    # Validate the first frame synchronously. Then allow the game to submit HUD
@@ -152,7 +152,7 @@ def main():
       line+=f' | GPU {gpu:.2f} ms Licht {prep:.1f} ms Renderaufruf {draw:.1f} ms Worker {total:.1f} ms Freigabe {ready:.1f} ms | Gitter {grid:.2f} DXR {rays:.2f} NGX {ngx:.2f} Ausgabe {output:.2f} ms'
       timings.clear()
      print(line,flush=True)
-     with open('Test171.log' if a.test else 'Live171.log','a') as log:print(line,file=log)
+     with open('Test172.log' if a.test else 'Live172.log','a') as log:print(line,file=log)
      last=now;prev=applied;count=0;requests=0
  finally:r.close();close(lock)
 if __name__=='__main__':

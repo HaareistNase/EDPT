@@ -1,4 +1,12 @@
-# EDPT V171 - DXR-Durchgänge im Vergleich
+# EDPT V172 - F11 und Lichtspitzen
+
+Elite und Worker schließen. LiveAktivieren.cmd aus V172 installiert EDPT172.testbin. Danach RR-1x.cmd starten. F10 aktiviert die Kamera, F11 schaltet die Bildausgabe ein und aus. ZurueckZuV171.cmd stellt die vorherige DLL bei geschlossenem Spiel wieder her.
+
+Die alte Einzelaufnahme der Geometrie liegt auf Umschalt+F11. Strg+F11 bleibt der separaten Diagnose vorbehalten. F11 allein startet keine dieser Aufnahmen. Beim Abschalten bleiben die geteilten Ressourcen bis zum letzten D3D11-Fence-Signal erhalten. Im Compositor-Log auf V172 OFF retired und den Gerätestatus achten. Der Zusammenhang zwischen fehlgeschlagenen Pufferlesevorgängen und Absturz ist noch im Spiel zu prüfen.
+
+Nur RR-1x lädt single172.bin. Der Shader begrenzt extreme indirekte Lichtbeiträge im Nahbereich vor der Rekonstruktion. Das kann einzelne Reflexe abdunkeln. Direktlicht, HUD und sichtbare Lichtquellen bleiben separat. RR-2x und der Standardmodus verwenden weiterhin neural.bin. Zum Test in derselben Station bei ruhender Kamera auf Blitze achten, F11 aus und wieder ein schalten. Live172.log dokumentiert den Modus.
+
+## Archiv V171 - DXR-Durchgänge im Vergleich
 
 Die Spiel-DLL von V169 und V170 bleibt aktiv. Vor dem Wechsel den alten Worker schließen. RayReconstruction.cmd verwendet standardmäßig vier Durchgänge. RR-2x.cmd und RR-1x.cmd setzen EDPT_WORLD_PASSES auf 2 oder 1 für den jeweiligen Worker. Das betrifft nur Weltbilder. Live171.log protokolliert die Einstellung als Samples. Die Ausgabe bleibt bei 3840 × 2160 mit RR aus 2560 × 1440. Weniger Durchgänge können Rauschen und Flimmern erhöhen.
 

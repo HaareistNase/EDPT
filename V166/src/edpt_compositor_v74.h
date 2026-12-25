@@ -184,8 +184,20 @@ Texture2D<float3> scene97:register(t1); Texture2D tex:register(t0); SamplerState
   identified=replace=earlyCamera=false;
   surface.reset();prior=seen;seen=false;requested=false;skipped=0;panelDraws=0;good=false;
   bool down=(GetAsyncKeyState(VK_F11)&0x8000)!=0;
-  if(down&&!key){active=!active;calibrated=false;prior=false;continuity={};log(active?"V167 ON":"V167 OFF");}
-  key=down;if(!active){receiver={};surface.hudReady166=false;surface.link164.Reset();sync100::channel.close();return;}
+  // Shift+F11 and Ctrl+F11 belong to the legacy geometry probes.
+  if(down&&!key&&!(GetAsyncKeyState(VK_SHIFT)&0x8000)&&!(GetAsyncKeyState(VK_CONTROL)&0x8000)){active=!active;calibrated=false;prior=false;continuity={};log(active?"V167 ON":"V167 OFF");}
+  key=down;
+  if(!active){
+   surface.hudReady166=false;
+   // Stop submissions immediately. Retire shared resources on a later
+   // Present if the last D3D11 copy has not signalled its even fence yet.
+   if(receiver.pending172())return;
+   if(receiver.fence){
+    HRESULT reason=dev?dev->GetDeviceRemovedReason():E_FAIL;
+    char msg[100];sprintf_s(msg,"V172 OFF retired device=%08X",unsigned(reason));log(msg);
+   }
+   receiver={};surface.link164.Reset();sync100::channel.close();return;
+  }
   ComPtr<ID3D11Device> d;if(FAILED(chain->GetDevice(IID_PPV_ARGS(&d))))return;
   if(dev.Get()!=d.Get()){auto selected=mode;disconnect();*this=State{};mode=selected;active=true;key=down;if(!init(d.Get())){log("device init failed");active=false;dev.Reset();return;}}
   if(!srv){

@@ -96,7 +96,7 @@ inline void present(IDXGISwapChain* chain,unsigned long long f,UINT flags) noexc
         }
         if(GetForegroundWindow()!=d.OutputWindow)return;
         bool pressed=(GetAsyncKeyState(VK_F11)&0x8000)!=0;
-        if(pressed&&!down&&!(GetAsyncKeyState(VK_CONTROL)&0x8000)){frame=f;window=d.OutputWindow;armed.store(true,std::memory_order_release);}
+        if(pressed&&!down&&(GetAsyncKeyState(VK_SHIFT)&0x8000)&&!(GetAsyncKeyState(VK_CONTROL)&0x8000)){frame=f;window=d.OutputWindow;armed.store(true,std::memory_order_release);}
         down=pressed;
     }catch(...){armed.store(false);context.Reset();buffers.clear();}
 }

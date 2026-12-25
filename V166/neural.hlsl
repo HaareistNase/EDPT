@@ -517,7 +517,26 @@ void main(uint3 k:SV_DispatchThreadID){
   if((albedo.rid||distance(p,o)<4)&&(opts()&524288))c+=localLighting(p,n,face,-d,albedo);
   if(!depth&&(opts()&1048576)&&(opts()&16384))c+=environment(p,n,face,-d,albedo);
   if(light>0)c+=vis*brdf(albedo,n,-d,l)*sunRGB.rgb*sunRGB.w;
+#ifdef SINGLE172
+  if(depth){
+   float3 bounce172=access*lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth,rng,flags);
+   // One path can land directly on an HDR lamp. Compress only the
+   // outlier tail of indirect cockpit radiance before reconstruction.
+   if((mode&512) && (albedo.rid || distance(p,o)<4)){
+    if(!all(isfinite(bounce172)))bounce172=0;
+    float peak=high93(bounce172);
+    float knee=max(.35,2*high93(max(c,0)));
+    if(peak>knee){
+     float excess=peak-knee;
+     bounce172*=(knee+knee*(excess/peak))/peak;
+    }
+   }
+   c+=bounce172;
+  }
+
+#else
   if(depth)c+=access*lerp(max(indirect,.68),indirect,saturate(sunDir.w))*path93(p,n,face,-d,albedo,depth,rng,flags);
+#endif
   else if(opts()&16384)c+=indirect*glossy(p,n,face,-d,albedo,index,flags);
 
   if(mode&256){

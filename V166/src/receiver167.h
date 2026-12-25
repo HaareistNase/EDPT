@@ -5,6 +5,10 @@ struct Receiver167 {
  Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
  Microsoft::WRL::ComPtr<ID3D11Fence> fence;
  DWORD pid=0,handle=0;
+ UINT64 lastSignal172=0;
+ bool pending172() const {
+  return fence && lastSignal172 && fence->GetCompletedValue()<lastSignal172;
+ }
  bool copy(ID3D11Device* dev,ID3D11DeviceContext4* dc,ID3D11Texture2D* local,Return167& frame,UINT64 token){
   if(!dc||!local||frame.version!=167||!frame.pid||!frame.texture||!frame.fence||
      frame.token!=token||!(frame.ready&1)||frame.ready<=frame.consumed)return false;
@@ -32,7 +36,8 @@ struct Receiver167 {
   dc->CopyResource(local,texture.Get());
   if(FAILED(dc->Signal(fence.Get(),frame.ready+1)))return false;
   dc->Flush();
-  frame.consumed=frame.ready+1;
+  lastSignal172=frame.ready+1;
+  frame.consumed=lastSignal172;
   return true;
  }
 };

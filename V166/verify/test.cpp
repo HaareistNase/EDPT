@@ -82,6 +82,23 @@ int main(){
 
  ComPtr<ID3D11Device>d;ComPtr<ID3D11DeviceContext> c;
  assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&c)));
+ {
+  ComPtr<ID3D11Device5> device5;ComPtr<ID3D11DeviceContext4> dc4;
+  assert(SUCCEEDED(d.As(&device5))&&SUCCEEDED(c.As(&dc4)));
+  Receiver167 retiring;
+  assert(!retiring.pending172());
+  assert(SUCCEEDED(device5->CreateFence(0,D3D11_FENCE_FLAG_NONE,IID_PPV_ARGS(&retiring.fence))));
+  HANDLE event172=CreateEventW(nullptr,FALSE,FALSE,nullptr);assert(event172);
+  for(UINT64 value=2;value<=64;value+=2){
+   retiring.lastSignal172=value;
+   assert(retiring.pending172());
+   assert(SUCCEEDED(retiring.fence->SetEventOnCompletion(value,event172)));
+   assert(SUCCEEDED(dc4->Signal(retiring.fence.Get(),value)));dc4->Flush();
+   assert(WaitForSingleObject(event172,3000)==WAIT_OBJECT_0);
+   assert(!retiring.pending172());
+  }
+  CloseHandle(event172);puts("D3D11 deferred retirement 32 cycles PASS");
+ }
  auto& s=edpt_compositor74::state; assert(s.init(d.Get()));
 #include "surfacecheck.h"
  D3D11_TEXTURE2D_DESC t{};t.Width=768;t.Height=432;t.ArraySize=t.MipLevels=t.SampleDesc.Count=1;
