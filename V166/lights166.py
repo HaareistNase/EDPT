@@ -16,6 +16,7 @@ if _native_path.exists() and not os.getenv("EDPT_REFERENCE_LIGHTS"):
     _predict=_native.predict166
     _predict.argtypes=[ctypes.c_void_p]*6
     _predict.restype=None
+    _native.samples173.restype=_native.systems173.restype=_native.hud173.restype=None
 
 SURFACE=796+64
 INPUT=SURFACE+2560*1440*28+8
@@ -93,11 +94,12 @@ def predict170(lights,lists,geometry,e):
 def mean170(rgb):
     return (rgb[:,:,0]+rgb[:,:,1]+rgb[:,:,2])/3
 
-def subtract170(lights,predicted,depth,e,base):
+def subtract170(lights,predicted,depth,e,base,history,kind):
     pred=mean170(predicted*base)
     obs=mean170(e)
     ok=(pred>1)&(obs>.0001)&(obs<5)&(depth>0)
     factor=np.clip(np.percentile(obs[ok]/pred[ok],35),1e-6,.02) if ok.sum()>100 else 1/(256*4*np.pi)
+    if history is not None:factor=history.update(kind,factor,int(ok.sum()))
     lights[:,4:7]*=factor
     return np.maximum(0,e-predicted*factor*base)
 def direction(bits):
@@ -143,6 +145,22 @@ def decode(raw):
             data[:,11]=cs[:,0]
         records.append(data[keep&np.isfinite(data).all(1)])
     return np.vstack(records) if records else np.empty((0,12),'<f4')
+
+def sectors173(surface,fov):
+    rows=np.empty((112*160,5))
+    scale=2*np.tan(np.radians(fov/2))/1440
+    n=_native.sectors173(ctypes.c_void_p(surface.ctypes.data),ctypes.c_double(scale),ctypes.c_void_p(rows.ctypes.data))
+    if n<0:return emitters(surface,fov)
+    z=rows[:n,1].astype('f')
+    power=rows[:n,2:]
+    rank=np.argsort(-power.mean(1)/z**2)
+    near=z[rank]<10
+    ids=np.r_[rank[near][:16],rank[~near][:32]]
+    table=np.zeros((49,4),'<f4')
+    table[0,0]=len(ids)
+    table[1:1+len(ids),0]=rows[ids,0]
+    table[1:1+len(ids),1:]=power[ids]
+    return table.tobytes()
 
 def emitters(surface,fov):
     # V147 image sectors and logarithmic depth bands, projected pixel area.
@@ -213,75 +231,126 @@ def instruments(hud,depth,fov):
 
 _hud_y=((np.arange(270)+.5)*1440/270).astype(int)[:,None]
 _hud_x=((np.arange(480)+.5)*2560/480).astype(int)
-def spill(mem,surface,fov):
+_lut173=np.nan_to_num((np.arange(2048,dtype='<u2')<<4).view('<f2').astype('f'),nan=0,posinf=0)
+def spill(mem,surface,fov,native=False):
     if not struct.unpack_from('<I',mem,HUD)[0]:return bytes(528)
     from PIL import Image,ImageFilter
     raw=np.frombuffer(mem,'<u4',259200,HUD+4).reshape(2,270,480)
-    d=np.maximum(0,unpack26(raw[1])-unpack26(raw[0]))
-    peak=d.max(2)
+    if native:
+        d=np.empty((270,480,3),'f')
+        peak=np.empty((270,480),'f')
+        _native.hud173(*(ctypes.c_void_p(v.ctypes.data) for v in (raw,_lut173,d,peak)))
+    else:
+        d=np.maximum(0,unpack26(raw[1])-unpack26(raw[0]))
+        peak=d.max(2)
     level=Image.fromarray(np.uint8(255*np.minimum(peak*6,1)**.45))
     smooth=np.asarray(level.filter(ImageFilter.BoxBlur(2)),dtype='f')
     mask=((np.asarray(level,dtype='f')>smooth+9)&(peak>.004))|(peak>.075)
-    color=np.rint(255*np.clip(d*9,0,1)**(1/2.2)).astype('u1')
+    color=np.zeros(d.shape,'u1')
+    color[mask]=np.rint(255*np.clip(d[mask]*9,0,1)**(1/2.2)).astype('u1')
     depth=surface[_hud_y,_hud_x,0].view('f4')
     return instruments((color,mask),depth,fov)
 
-def prepare(mem,cam,fixture=None):
+class Exposure173:
+    def __init__(self):
+        self.last={}
+        self.trace={}
+
+    def update(self,kind,value,n):
+        previous=self.last.get(kind)
+        result=value
+        if previous is not None:
+            # Only damp the shared calibration, never the individual lamp intensities.
+            if n<=100:result=previous
+            else:
+                target=min(previous*1.6,max(previous*.625,value))
+                result=previous+.35*(target-previous)
+        if n>100:self.last[kind]=result
+        self.trace[kind]=f'{n}/{value:.3g}/{result:.3g}'
+        return result
+
+def samples173(surface,fov):
+    rgb=(180,320,3)
+    p,n=np.empty(rgb,'f'),np.empty(rgb,'f')
+    dirs,base,e=(np.empty(rgb) for _ in range(3))
+    d=np.empty(rgb[:2],'f')
+    ptr=ctypes.c_void_p
+    _native.samples173(ptr(surface.ctypes.data),ctypes.c_double(2*np.tan(np.radians(fov/2))/180),
+                       *(ptr(v.ctypes.data) for v in (p,n,dirs,base,e,d)))
+    return (p,n),dirs,base,e,d
+
+def systems173(dirs,base,e,d,table):
+    lhs=np.zeros((1152,4,4))
+    rhs=np.zeros((1152,4,3))
+    counts=np.zeros(1152,'i4')
+    _native.systems173(*(ctypes.c_void_p(v.ctypes.data) for v in (dirs,base,e,d,lhs,rhs,counts)))
+    valid=counts>=8
+    if valid.any():table[valid]=np.linalg.solve(lhs[valid],rhs[valid]).transpose(0,2,1)
+    return (table*.5).tobytes()
+
+def prepare(mem,cam,fixture=None,history=None):
     if not struct.unpack_from('<I',mem,SURFACE-4)[0]:return 'ohne Gitter'
     size=min(2097148,struct.unpack_from('<I',mem,INPUT)[0])
-    data=decode(fixture if fixture is not None else mem[INPUT+4:INPUT+4+size])
+    raw=fixture if fixture is not None else mem[INPUT+4:INPUT+4+size]
     fov=np.degrees(2*np.arctan(np.linalg.norm(np.frombuffer(cam,'<f4')[4:7])))
     surface=np.frombuffer(mem,'<u4',2560*1440*6,SURFACE).reshape(1440,2560,6)
     # Both jobs read the current shared frame. Join even on failure before release.
     jobs=[]
     try:
-        jobs.append(_pool169.submit(emitters,surface,fov))
-        jobs.append(_pool169.submit(spill,mem,surface,fov))
+        native=history is not None and _predict is not None
+        jobs.append(_pool169.submit(sectors173 if native else emitters,surface,fov))
+        jobs.append(_pool169.submit(spill,mem,surface,fov,native))
+        data=decode(raw)
         points=data[data[:,11]==0]
         spots=data[data[:,11]>0]
         jobs.append(_pool169.submit(tiles,points,fov,320/180))
         jobs.append(_pool169.submit(tiles,spots,fov,320/180))
-        return _assemble(mem,surface,points,spots,fov,jobs)
+        return _assemble(mem,surface,points,spots,fov,jobs,history)
     finally:
         if jobs:wait(jobs)
 
-def _assemble(mem,surface,points,spots,fov,jobs):
-    a=surface[4::8,4::8].copy()
-    d=a[:,:,0].view('f4')
-    code=a[:,:,5]
-    e=((code[:,:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,:,None]
-    H,W=d.shape
-    y,x=np.indices((H,W))
-    count=1152
-    table=np.zeros((count,3,4),'<f4')
-    base=((a[:,:,2,None]>>np.array([0,8,16]))&255)/255.
-    u=((a[:,:,1,None]>>np.array([10,20]))&1023)/1023.-.5
-    rr=(u*u).sum(2)
-    normals=np.dstack((np.ones_like(rr),u*np.sqrt(np.maximum(0,16-64*rr))[:,:,None],8*rr-1))
+def _assemble(mem,surface,points,spots,fov,jobs,history):
+    native=history is not None and _predict is not None
+    if native:
+        geometry,dirs,base,e,d=samples173(surface,fov)
+        table=np.zeros((1152,3,4),'<f4')
+    else:
+        a=surface[4::8,4::8].copy()
+        d=a[:,:,0].view('f4')
+        code=a[:,:,5]
+        e=((code[:,:,None]>>np.array([0,9,18]))&511)*np.exp2((code>>27).astype('f')-24)[:,:,None]
+        H,W=d.shape
+        y,x=np.indices((H,W))
+        count=1152
+        table=np.zeros((count,3,4),'<f4')
+        base=((a[:,:,2,None]>>np.array([0,8,16]))&255)/255.
+        u=((a[:,:,1,None]>>np.array([10,20]))&1023)/1023.-.5
+        rr=(u*u).sum(2)
+        normals=np.dstack((np.ones_like(rr),u*np.sqrt(np.maximum(0,16-64*rr))[:,:,None],8*rr-1))
 
-    valid=(d>=.025/100000)&(d<=1)&(base.max(2)>.045)&np.isfinite(e).all(2)
-    ids=((d<.0025)*576+(y*18//H)*32+x*32//W)[valid]
-    order=ids.argsort()
-    dirs=normals[valid][order]
-    def fit(values):
-        irradiance=np.minimum(values[valid]/np.maximum(.08,base[valid]),6)[order]
-        starts=np.r_[0,np.bincount(ids,minlength=count).cumsum()]
-        keys=np.flatnonzero(np.diff(starts)>=8)
-        lhs=np.empty((len(keys),4,4))
-        rhs=np.empty((len(keys),4,3))
-        diag=np.diag([.01,.08,.08,.08])
-        for j,k in enumerate(keys):
-            sl=slice(starts[k],starts[k+1])
-            q=dirs[sl]
-            lhs[j]=q.T@q+diag*len(q)
-            rhs[j]=q.T@irradiance[sl]
-        if len(keys):table[keys]=np.linalg.solve(lhs,rhs).transpose(0,2,1)
-        # Scale only the linear irradiance, after fitting and lamp subtraction.
-        return (table * 0.5).tobytes()
+        valid=(d>=.025/100000)&(d<=1)&(base.max(2)>.045)&np.isfinite(e).all(2)
+        ids=((d<.0025)*576+(y*18//H)*32+x*32//W)[valid]
+        order=ids.argsort()
+        dirs=normals[valid][order]
+        def fit(values):
+            irradiance=np.minimum(values[valid]/np.maximum(.08,base[valid]),6)[order]
+            starts=np.r_[0,np.bincount(ids,minlength=count).cumsum()]
+            keys=np.flatnonzero(np.diff(starts)>=8)
+            lhs=np.empty((len(keys),4,4))
+            rhs=np.empty((len(keys),4,3))
+            diag=np.diag([.01,.08,.08,.08])
+            for j,k in enumerate(keys):
+                sl=slice(starts[k],starts[k+1])
+                q=dirs[sl]
+                lhs[j]=q.T@q+diag*len(q)
+                rhs[j]=q.T@irradiance[sl]
+            if len(keys):table[keys]=np.linalg.solve(lhs,rhs).transpose(0,2,1)
+            # Scale only the linear irradiance, after fitting and lamp subtraction.
+            return (table * 0.5).tobytes()
 
     # Predictions are independent. Exposure fitting must stay in source order.
     lists,cones=jobs[2].result(),jobs[3].result()
-    geometry=geometry170(fov,d,normals)
+    if not native:geometry=geometry170(fov,d,normals)
     pending=[]
     for lights,groups in [(points,lists),(spots,cones)]:
         if len(lights):
@@ -289,8 +358,8 @@ def _assemble(mem,surface,points,spots,fov,jobs):
             jobs.append(job)
             pending.append((lights,job))
     for lights,job in pending:
-        e=subtract170(lights,job.result(),d,e,base)
-    fitted=fit(e)
+        e=subtract170(lights,job.result(),d,e,base,history,"P" if lights is points else "S")
+    fitted=systems173(dirs,base,e,d,table) if native else fit(e)
     hud=jobs[1].result()
     groups=int(struct.unpack_from("<f",hud)[0])
     sources=bytearray(jobs[0].result())

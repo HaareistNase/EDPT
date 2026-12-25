@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title EDPT V17.2 - Live DXR
+title EDPT V17.3 - Live DXR
 python -B -u sync.py %*
 if errorlevel 1 (
  echo Fehler beim Live-Start. Details siehe Konsole und Fehler.log.

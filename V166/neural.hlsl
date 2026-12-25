@@ -424,6 +424,10 @@ void main(uint3 k:SV_DispatchThreadID){
   float3 eye=(nearH.xyz-farH.xyz)/nearH.w;
   float3 dir=normalize(farH.xyz+ax.xyz*ndc.x+ay.xyz*ndc.y);
   uint label=0; float start=rcp(nearH.w);
+#ifdef SINGLE172
+  // count167 only consumes every 31st tag. Replay keeps all IDs.
+  if(!(mode&1024) || i%31==0){
+#endif
   [loop]for(uint j=0;j<8;j++){
    RayDesc ray={eye,start,dir,100100.};RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
    q.TraceRayInline(scene,0,255,ray);while(q.Proceed()){}
@@ -436,6 +440,9 @@ void main(uint3 k:SV_DispatchThreadID){
    }
    start=q.CommittedRayT()+.00001;
   }
+#ifdef SINGLE172
+  }
+#endif
   uint3 rgb=round(255*sqrt(saturate(c/(1+c))));
   pixels.Store(i*4,rgb.x|(rgb.y<<8)|(rgb.z<<16)|(label<<24));return;
  }

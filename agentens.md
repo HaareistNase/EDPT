@@ -2,7 +2,17 @@
 
 [Projektübersicht und Bedienung](readme.md) · [Quellen und Lizenzen](THIRD_PARTY_NOTICES.md)
 
-## V172 - F11 und Lichtspitzen
+## V173 - RR-1x und Lichtstabilität
+
+Die DLL von V172 bleibt installiert. Den bisherigen Worker beenden und RR-1x.cmd aus V173 starten. Zum Rückwechsel den Worker aus V172 verwenden. Bei einer älteren Spiel-DLL zunächst bei geschlossenem Spiel LiveAktivieren.cmd aus V173 ausführen.
+
+RR-1x berechnet die Lichtproben, Normalgleichungen, Emissionsgruppen und HUD-Farbdifferenzen in predict166.dll. Die gemeinsame Helligkeitskalibrierung pro Lampentyp hält bei höchstens 100 gültigen Messpunkten den letzten verlässlichen Wert. Ansonsten nähert sie sich dem Messwert mit begrenzter Schrittweite. Die Intensitäten einzelner Lampen bleiben dynamisch. Bei Profil- oder Sitzungswechseln und Lücken in der Bildfolge beginnt die Schätzung neu. Live173.log zeigt unter Gain für P (Punkte) und S (Spots) jeweils Anzahl, Rohwert und verwendeten Faktor. Die Werte sind Momentaufnahmen. Der Effekt auf die gemeldeten Blitze ist im Spiel zu prüfen.
+
+Im Livebetrieb ermittelt der 4K-Ausgabepass für RR-1x nur die vom Zähler gelesenen Trefferkennungen an jedem 31. Pixel. Die RGB-Ausgabe bleibt vollflächig. Der normale Prüflauf behält alle Kennungen für die Bewegungsprüfung. RR-2x und der Standardmodus behalten die bisherige Lichtberechnung.
+
+Direkter Hangar-Vergleich V172 zu V173 mit RR-1x und allen Kennungen, 16 identische FrameSHA-Werte. Median Licht 26,0 auf 11,2 ms, Worker 66,7 auf 54,3 ms, DXR jeweils 32,3 ms. Kein Live-FPS-Test. compare166.py prüft drei Blickwinkel mit synthetischem HUD und den Ausfall der Kalibrierung.
+
+## Archiv V172 - F11 und Lichtspitzen
 
 Elite und Worker schließen. LiveAktivieren.cmd aus V172 installiert EDPT172.testbin. Danach RR-1x.cmd starten. F10 aktiviert die Kamera, F11 schaltet die Bildausgabe ein und aus. ZurueckZuV171.cmd stellt die vorherige DLL bei geschlossenem Spiel wieder her.
 

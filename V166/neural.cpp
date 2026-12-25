@@ -138,6 +138,7 @@ int main(int argc,char**argv){
  UINT samples=0,sequence=0; float previous[28]{};
  Bridge73 bridge; UINT outputMode=0;
  ID3D12Resource* link164=nullptr;HANDLE share164=nullptr;
+ bool live173=false;
  unsigned char* mapped103=nullptr;
  Return167* frame167=nullptr;
  bool prepared167=false,reset167=false;
@@ -160,6 +161,7 @@ int main(int argc,char**argv){
      link164->Release();link164=nullptr;
     }
    }
+   live173=!test;
    frame167=reinterpret_cast<Return167*>(mapped103+792);
    if(!bridge.init(d,desc.AdapterLuid,3840,2160,test!=0,frame167))return 4;
    DWORD info164[]={GetCurrentProcessId(),HandleToULong(share164)};
@@ -316,6 +318,7 @@ int main(int argc,char**argv){
   l->EndQuery(ticks,D3D12_QUERY_TYPE_TIMESTAMP,2*sample165+2);
   }
   camera.m|=32;
+  if(live173 && passes171==1 && active16)camera.m|=1024;
   l->SetPipelineState(pso);l->SetComputeRootSignature(root);
   l->SetComputeRootShaderResourceView(0,tl.DestAccelerationStructureData);
   l->SetComputeRootShaderResourceView(1,vb->GetGPUVirtualAddress());

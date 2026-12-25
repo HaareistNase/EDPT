@@ -94,3 +94,106 @@ extern "C" __declspec(dllexport) int emitting166(const uint32_t* surface,int32_t
  }
  return total;
 }
+
+// Each 10x10 tile owns two normal-equation systems, near and far.
+extern "C" __declspec(dllexport) void samples173(const uint32_t* surface,double scale,
+ float* pos,float* normal,double* dirs,double* base,double* energy,float* depth){
+ parallel170(180,[&](int y){
+  for(int x=0;x<320;++x){
+   int i=y*320+x,j=i*3;
+   auto a=surface+6*((8*y+4)*2560+8*x+4);
+   float d;std::memcpy(&d,a,4);depth[i]=d;
+   float z=.025f/std::max(d,2.5e-7f);
+   pos[j]=float((x+.5-160)*scale*z);pos[j+1]=float((90-y-.5)*scale*z);pos[j+2]=z;
+   double u=((a[1]>>10)&1023)/1023.-.5,v=((a[1]>>20)&1023)/1023.-.5;
+   double r=u*u+v*v,t=std::sqrt(std::max(0.,16-64*r));
+   dirs[j]=u*t;dirs[j+1]=v*t;dirs[j+2]=8*r-1;
+   double power=std::ldexp(1.,int(a[5]>>27)-24);
+   float dot=0;
+   for(int k=0;k<3;++k){
+    base[j+k]=((a[2]>>(8*k))&255)/255.;
+    energy[j+k]=((a[5]>>(9*k))&511)*power;
+    normal[j+k]=float(dirs[j+k]);dot+=normal[j+k]*pos[j+k];
+   }
+   if(dot>0)for(int k=0;k<3;++k)normal[j+k]=-normal[j+k];
+  }
+ });
+}
+extern "C" __declspec(dllexport) void systems173(const double* dirs,const double* base,
+ const double* energy,const float* depth,double* lhs,double* rhs,int* counts){
+ parallel170(576,[&](int tile){
+  for(int y=0;y<10;++y)for(int x=0;x<10;++x){
+   int i=(tile/32*10+y)*320+tile%32*10+x,j=i*3;
+   float d=depth[i];
+   if(!(d>=.025f/100000 && d<=1) || std::max({base[j],base[j+1],base[j+2]})<=.045)continue;
+   int t=tile+(d<.0025f?576:0);++counts[t];
+   double q[]={1,dirs[j],dirs[j+1],dirs[j+2]},rgb[3];
+   for(int k=0;k<3;++k)rgb[k]=std::min(6.,energy[j+k]/std::max(.08,base[j+k]));
+   for(int k=0;k<4;++k){
+    for(int m=0;m<4;++m)lhs[16*t+4*k+m]+=q[k]*q[m];
+    for(int m=0;m<3;++m)rhs[12*t+3*k+m]+=q[k]*rgb[m];
+   }
+  }
+  for(int t=tile;t<1152;t+=576)
+   for(int k=0;k<4;++k)lhs[16*t+5*k]+=(k?.08:.01)*counts[t];
+ });
+}
+
+#include <vector>
+// Sorted sector IDs and first minimum in raster order match the Python reduction.
+extern "C" __declspec(dllexport) int sectors173(const uint32_t* surface,double scale,double* out){
+ struct Sector{double x,y,w,rgb[3],best;int pixel;float z;};
+ try{
+  thread_local std::vector<int32_t> indices(2560*1440),keys;
+  thread_local std::vector<Sector> sectors(112*160);
+  std::fill(sectors.begin(),sectors.end(),Sector{});
+  int n=emitting166(surface,indices.data());
+  keys.resize(n);
+  int used=0;
+  for(int j=0;j<n;++j){
+   int i=indices[j],x=i%2560,y=i/2560;
+   uint32_t code=surface[i*6+4];
+   float d;std::memcpy(&d,surface+i*6,4);
+   float z=.025f/std::max(d,1.e-8f);
+   if(!(d<=1&&z<50000))continue;
+   double f=std::ldexp(1.,int(code>>27)-24);
+   double rgb[]={f*(code&511),f*((code>>9)&511),f*((code>>18)&511)};
+   if(std::max({rgb[0],rgb[1],rgb[2]})<=.05)continue;
+   int key=(int(std::floor(std::log2(z)*5))+28)*160+x/160*10+y/144;
+   if(key<0||key>=int(sectors.size()))return -1;
+   auto& b=sectors[key];
+   double w=(rgb[0]+rgb[1]+rgb[2])/3;
+   b.x+=x*w;b.y+=y*w;b.w+=w;
+   float projected=float(scale)*z;double area=projected*projected;
+   for(int k=0;k<3;++k)b.rgb[k]+=rgb[k]*area;
+   indices[used]=i;keys[used++]=key;
+  }
+  for(auto& b:sectors)if(b.w){b.x/=b.w;b.y/=b.w;b.best=1e30;}
+  for(int j=0;j<used;++j){
+   auto& b=sectors[keys[j]];int i=indices[j];
+   double x=i%2560-b.x,y=i/2560-b.y,q=x*x+y*y;
+   if(q<b.best){b.best=q;b.pixel=i;}
+  }
+  int rows=0;
+  for(auto& b:sectors)if(b.w){
+   float d;std::memcpy(&d,surface+b.pixel*6,4);
+   out[0]=b.pixel;out[1]=.025f/d;
+   for(int k=0;k<3;++k)out[k+2]=b.rgb[k];
+   out+=5;++rows;
+  }
+  return rows;
+ }catch(...){return -1;}
+}
+extern "C" __declspec(dllexport) void hud173(const uint32_t* raw,const float* lut,float* diff,float* peak){
+ constexpr int area=480*270;
+ parallel170(30,[&](int row){
+  for(int i=row*4320;i<(row+1)*4320;++i){
+   auto a=raw[i],b=raw[i+area];
+   float r=std::max(0.f,lut[b&2047]-lut[a&2047]);
+   float g=std::max(0.f,lut[(b>>11)&2047]-lut[(a>>11)&2047]);
+   float v=std::max(0.f,lut[(b>>22)*2]-lut[(a>>22)*2]);
+   diff[3*i]=r;diff[3*i+1]=g;diff[3*i+2]=v;
+   peak[i]=std::max({r,g,v});
+  }
+ });
+}
