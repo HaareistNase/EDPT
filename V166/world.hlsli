@@ -1,5 +1,5 @@
 // Same camera basis as cockpit rays. Store a fixed-size indexed grid.
-// Empty samples collapse to degenerate triangles at the eye.
+// Empty samples mark inactive DXR triangles.
 static const uint W16=2560,H16=1440,S16=0;
 ByteAddressBuffer surface16:register(t3);
 uint addr16(uint i){return S16+i*24;}
@@ -23,7 +23,9 @@ void build16(uint2 px){
  pixels.Store3(offset+12,base+uint3(1,3,2));
  }
  if(z==0){
-  [unroll]for(uint k=0;k<4;k++)pixels.Store3(i*48+k*12,asuint(eye));
+  // DXR inactive triangles: a quiet NaN in the X component of each
+  // vertex excludes both missing triangles while preserving primitive IDs.
+  [unroll]for(uint k=0;k<4;k++)pixels.Store3(i*48+k*12,uint3(0x7fc00000u,0,0));
   return;
  }
  [unroll]for(uint k=0;k<4;k++){

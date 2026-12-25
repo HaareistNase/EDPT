@@ -194,7 +194,7 @@ bool segment(float3 o,float3 d,float startT,float endT,out float3 p,out float3 n
  m=(Mat)0;glow=0;trans=1;p=n=face=0;id=0;
  [loop] for(uint depth=0;depth<8 && startT<endT;depth++){
   RayDesc ray={o,startT,d,endT};
-  RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
   q.TraceRayInline(scene,0,255,ray);
   while(q.Proceed()){}
   if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return false;
@@ -470,7 +470,7 @@ void main(uint3 k:SV_DispatchThreadID){
   if(!(mode&1024) || i%31==0){
 #endif
   [loop]for(uint j=0;j<8;j++){
-   RayDesc ray={eye,start,dir,100100.};RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+   RayDesc ray={eye,start,dir,100100.};RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
    q.TraceRayInline(scene,0,255,ray);while(q.Proceed()){}
    if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)break;
    if(q.CommittedInstanceIndex()==33){label=69;break;}
@@ -487,6 +487,12 @@ void main(uint3 k:SV_DispatchThreadID){
   uint3 rgb=round(255*sqrt(saturate(c/(1+c))));
   pixels.Store(i*4,rgb.x|(rgb.y<<8)|(rgb.z<<16)|(label<<24));return;
  }
+#ifdef SINGLE172
+ // Group neighbouring rays in strips of 16 workgroups rather than
+ // spanning the full 2560-pixel view. Pixel indices and seeds stay fixed.
+ uint group181=(k.y>>3)*320+(k.x>>3);
+ k.xy=uint2((group181/2880)*128+(group181%16)*8,((group181%2880)/16)*8)+(k.xy&7);
+#endif
  uint index=k.y*2560+k.x;
  float3 base178=0,indirect178=0,diff178=0;
  uint depth=opts()&15;

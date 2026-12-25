@@ -1,8 +1,8 @@
 // Private V92 storage at byte 20000, after the V91 profile table.
 float transmission(float3 p,float3 d,float distance){
- float3 x,n,f,e;uint j;Mat m;float tr;
- bool blocked=segment(p,d,.00005,distance,x,n,j,f,m,e,false,tr);
- return blocked?0:tr;
+ // Opaque hits terminate immediately. A panel candidate still resolves
+ // ordered transparency through segment() inside shadow168.
+ return shadow168(p,d,.00005,distance);
 }
 float3 localLighting(float3 p,float3 n,float3 face,float3 v,Mat m){
  float3 sum=0;
@@ -10,6 +10,7 @@ float3 localLighting(float3 p,float3 n,float3 face,float3 v,Mat m){
  [loop] for(uint i=0;i<count;i++){
   uint a=20064+32*i;
   float4 pr=asfloat(decoded.Load4(a)),color=asfloat(decoded.Load4(a+16));
+  if(!any(color.rgb) || (i>=6 && i<8 && sunDir.w<=0))continue;
   float3 toLight=pr.xyz-p;
   float d2=dot(toLight,toLight);
   if(d2>=pr.w*pr.w||d2<1e-8)continue;

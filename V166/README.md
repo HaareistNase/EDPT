@@ -1,4 +1,12 @@
-# EDPT V180 - RR-1x mit tiefenabhaengigen Lichtlisten
+# EDPT V181 - DXR-Gitter und Schattenstrahlen
+
+V180-Worker beenden und V181/RR-1x.cmd starten. Die DLL im Spiel bleibt gleich. Live181.log protokolliert die Zeiten. Zurueck mit V180/RR-1x.cmd. Die Trennung von Hauptansicht und Nebenansichten bleibt aktiv.
+
+Das Weltgitter markiert fehlende Tiefenwerte mit NaN in der X-Koordinate als inaktive DXR-Dreiecke. Die Primitive behalten ihre Indizes. Die Szene besteht ausschliesslich aus Dreiecken. Bei kuenftiger prozeduraler Geometrie RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES pruefen. Lokale Schatten und Kontaktstrahlen beenden die Suche bei einem undurchsichtigen Treffer. Fuer transparente Panels bleibt die geordnete Auswertung aktiv. RR-1x verteilt Strahlen auf 128 Pixel breite Streifen. Die Zuordnung ist auf 320 x 180 Gruppen der Groesse 8 x 8 ausgelegt. Bei anderen Renderaufloesungen anpassen.
+
+Live V180 RR-1x im Median 42,2 ms im Hangar, 33,9 ms in der Station und 32,4 ms im All. Der gepaarte Shadervergleich im Hangar mit wechselnder Ausfuehrungsreihenfolge ergab rund 3,1 Prozent weniger DXR-Zeit. Separate 4K-Replays bei wechselnder GPU-Last ergaben im Hangar 66,31 auf 62,59 ms Worker und im All 43,46 auf 42,39 ms. Keine Live-Prognose. Beide Szenen lieferten 16 identische Bildpruefsummen je Version. Fuer den Abgleich python -B compare181.py referenz.txt kandidat.txt mit den beiden vollstaendigen sync.py --test Ausgaben verwenden. Das 8-ms-Ziel ist offen.
+
+## Archiv V180 - RR-1x mit tiefenabhaengigen Lichtlisten
 
 Von V179 aus nur den Worker beenden und V180/RR-1x.cmd starten. Die DLL im Spiel bleibt gleich. Live180.log enthaelt die Zeiten und die Zahl verworfener Nebenansichten. Die ausfuehrlichen Lichtaufnahmen und GPU-Auslesungen von V178 sind im normalen Betrieb abgeschaltet. V179 bleibt fuer Diagnosen verfuegbar. Fuer den Rueckweg wieder den V179-Worker starten.
 
