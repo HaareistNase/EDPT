@@ -2,6 +2,7 @@
 #include "src/log.h"
 #include "src/d3d12_presenter.h"
 #include "../CobraLab/gpu_startup.h"
+#include "../CobraLab/gpu_events.h"
 #include <dcomp.h>
 namespace feed {
 #ifdef PRESENTER_TEST
@@ -15,8 +16,7 @@ bool sideActive() noexcept;
 bool stationServicesActive() noexcept;
 #endif
 namespace {
-// One DX12 composition surface for the existing client area. DX11 retains
-// ownership of loading screens and of its original swap chain.
+// DX12 produces HDR. The original swap chain presents the verified post chain.
 struct Output {
  IDXGISwapChain* source=nullptr; // non-owning, cleared on Resize/Release
  edpe::D3D12ProxyPresenter presenter;
@@ -28,99 +28,78 @@ struct Output {
   return session.get();
 #endif
  }
- ComPtr<IDCompositionDevice> compositor;
- ComPtr<IDCompositionTarget> target;
- ComPtr<IDCompositionVisual> visual;
- bool attached=false,services=false;
- HWND gameWindow=nullptr;
- unsigned frames=0,selected=0;
+ unsigned frames=0,selected=0,planetMode=~0u;
  std::chrono::steady_clock::time_point last{};
- // Compare narrow strips at the left of the central menu buttons.
- // No key logging, image storage or blocking GPU reads.
- ComPtr<ID3D11Texture2D> menuRead;
- unsigned sampled=0;
- void sampleMenu(){
-  auto& run=active()->runtime;
-  if(!menuRead){
-   D3D11_TEXTURE2D_DESC desc{};
-   desc.Width=32;desc.Height=420;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
-   desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-   desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
-   ComPtr<ID3D11Device> device;run.c->GetDevice(&device);
-   if(FAILED(device->CreateTexture2D(&desc,nullptr,&menuRead)))return;
-  }
-  if(sampled){
-   D3D11_MAPPED_SUBRESOURCE read{};
-   if(FAILED(run.c->Map(menuRead.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&read)))return;
-   unsigned sums[4]{};
-   for(unsigned k=0;k<4;k++)for(unsigned y=0;y<24;y++){
-    auto row=(const BYTE*)read.pData+(k*87+y)*read.RowPitch;
-    for(unsigned x=0;x<32;x++)sums[k]+=row[4*x];
-   }
-   run.c->Unmap(menuRead.Get(),0);
-   wchar_t msg[144];
-   swprintf_s(msg,L"Cobra HUD frame=%u menuR=%u,%u,%u,%u",sampled,sums[0]/768,sums[1]/768,sums[2]/768,sums[3]/768);
-   EdpeLog(msg);
-  }
-  D3D11_BOX area{1680,1550,0,1712,1970,1};
-  run.c->CopySubresourceRegion(menuRead.Get(),0,0,0,0,run.hud.texture.Get(),0,&area);
-  sampled=frames+1;
- }
  void report(bool dx12){
   ++frames;selected+=dx12;
+  if(dx12){
+   const auto& planet=active()->runtime.planet;
+   unsigned mode=unsigned(planet.diskDraw)|unsigned(planet.ready)<<1|unsigned(planet.diskOnly)<<2|unsigned(planet.terrainReady)<<3;
+   if(mode!=planetMode){
+    wchar_t entry[160];
+    swprintf_s(entry,L"Path49 planet frame=%u diskDraw=%u layer=%u diskOnly=%u terrain=%u",
+     frames,unsigned(planet.diskDraw),unsigned(planet.ready),unsigned(planet.diskOnly),unsigned(planet.terrainReady));
+    EdpeLog(entry);planetMode=mode;
+   }
+  }
   auto& stats=active()->runtime.renderer.times;
   auto now=std::chrono::steady_clock::now();
   double interval=frames<=1?0:std::chrono::duration<double,std::milli>(now-last).count();
   last=now;
   bool slow=interval>50||stats.wait+stats.present>50||stats.shade+stats.build>50;
-  if(frames!=1&&frames%(slow?5:120)&&attached==dx12)return;
+  if(frames!=1&&frames%(slow?5:120))return;
   auto& r=active()->route;
   wchar_t line[256];
-  swprintf_s(line,L"Cobra scene frames=%u selected=%u path=%s state=%u triangles=%u lights=%u HUD=%u effects=%u panel=%u flare=%u tail=%u late=%u overlay8=%u rejectLine=%u",
-    frames,selected,dx12?L"DX12":L"native",unsigned(r.state),(dx12||r.r.active)?r.r.stream.count/3:0,
-    (dx12||r.r.active)?r.r.grid.count:0,dx12?4:(r.r.active?r.r.panels.next:0),
+  swprintf_s(line,L"Cobra scene frames=%u selected=%u path=%s state=%u triangles=%u mapped=%u lights=%u snapshots=%u effects=%u panel=%u flare=%u tail=%u late=%u overlay8=%u rejectLine=%u",
+    frames,selected,dx12?L"DX12":L"skipped",unsigned(r.state),(dx12||r.r.active)?r.r.stream.count/3:0,r.mappedTriangles,
+    (dx12||r.r.active)?r.r.grid.count:0,r.r.panels.next,
     unsigned((dx12||r.r.active)&&r.r.panels.effects),unsigned(r.panel),unsigned(r.flare),r.tail,r.lateDraws,unsigned(dx12&&r.r.panels.lateReady),
     unsigned(r.rejection.line()));
   EdpeLog(line);
+  if(r.r.grid.failure){
+   swprintf_s(line,L"Path49 light error=%s count=%u batch=%u limit=%u",r.r.grid.failure,r.r.grid.count,r.r.grid.failedBatch,unsigned(LIGHT_LIMIT));
+   EdpeLog(line);
+  }
   if(dx12){
-   swprintf_s(line,L"Cobra ms GPU(previous) copy=%.3f AS=%.3f rays=%.3f output=%.3f CPU wait=%.3f present=%.3f interval=%.3f",
-    stats.copy,stats.build,stats.shade,stats.output,stats.wait,stats.present,interval);
+   auto& tri=r.r.tri;
+   for(unsigned j=0;j<tri.missing.size();j++){
+    const auto& x=tri.missing[j];if(!x.triangles)continue;
+    wchar_t vs[33]{},ps[33]{};
+    for(int k=0;k<16;k++){
+     swprintf_s(vs+2*k,3,L"%02x",unsigned(x.vs[k]));
+     swprintf_s(ps+2*k,3,L"%02x",unsigned(x.ps[k]));
+    }
+    swprintf_s(line,L"DX12 missing line=%u triangles=%u largest=%u VS=%s PS=%s atlas=%u layers=%u",j,x.triangles,x.largest,vs,ps,tri.cursor,tri.layerCursor);
+    EdpeLog(line);
+   }
+   swprintf_s(line,L"Path49 ms GPU(sample=%llu submitted=%llu invalid=%llu) total=%.3f detail=%.3f copy=%.3f AS=%.3f rays=%.3f CPU wait=%.3f interval=%.3f terrain=%u",
+    stats.sampleFrame,stats.submitted,stats.invalid,stats.total,stats.detail,stats.copy,stats.build,stats.shade,stats.wait,interval,unsigned(r.r.planet.terrainReady));
    EdpeLog(line);
   }
  }
  bool start(IDXGISwapChain* chain){
   DXGI_SWAP_CHAIN_DESC sc{};GPU(chain->GetDesc(&sc));
-  if(!sc.Windowed||!sc.OutputWindow||sc.BufferDesc.Width!=3840||sc.BufferDesc.Height!=2160)return false;
+  if(!sc.Windowed||!sc.OutputWindow||sc.BufferDesc.Width<32||sc.BufferDesc.Height<32)return false;
   ComPtr<ID3D11Device> a;GPU(chain->GetDevice(IID_PPV_ARGS(&a)));
-  if(!presenter.initialize(a.Get(),sc.OutputWindow,3840,2160,DXGI_FORMAT_R8G8B8A8_UNORM,2,0,false))return false;
+  frameWidth=sc.BufferDesc.Width;frameHeight=sc.BufferDesc.Height;
+  wchar_t sizeLog[96];swprintf_s(sizeLog,L"Path49 initialize %ux%u",frameWidth,frameHeight);EdpeLog(sizeLog);
+  if(!presenter.initialize(a.Get(),sc.OutputWindow,frameWidth,frameHeight,DXGI_FORMAT_R8G8B8A8_UNORM,2,0,false))return false;
 #ifndef COBRA_FEED_STARTUP
   session=std::make_unique<Startup>(presenter.bridge());
 #endif
   if(!active())return false;
-  ComPtr<IDXGIFactory2> factory;GPU(CreateDXGIFactory2(0,IID_PPV_ARGS(&factory)));
-  DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=3840;desc.Height=2160;
-  desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.BufferCount=2;desc.SampleDesc.Count=1;
-  desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
-  desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;desc.Scaling=DXGI_SCALING_STRETCH;
-  ComPtr<IDXGISwapChain1> sc1;ComPtr<IDXGISwapChain4> sc4;
-  GPU(factory->CreateSwapChainForComposition(presenter.bridge().commandQueue(),&desc,nullptr,&sc1));
-  GPU(sc1.As(&sc4));
-  if(!presenter.attachWrappedSwapChain(sc4.Detach()))return false;
-  GPU(DCompositionCreateDevice(nullptr,IID_PPV_ARGS(&compositor)));
-  GPU(compositor->CreateTargetForHwnd(sc.OutputWindow,TRUE,&target));
-  GPU(compositor->CreateVisual(&visual));GPU(visual->SetContent(sc1.Get()));
-  gameWindow=sc.OutputWindow;source=chain;return true;
- }
- void show(bool on){
-  if(attached==on)return;
-  GPU(target->SetRoot(on?visual.Get():nullptr));GPU(compositor->Commit());attached=on;
+  source=chain;return true;
  }
  ~Output(){
   presenter.bridge().waitGpuIdle();
-  if(attached){target->SetRoot(nullptr);compositor->Commit();}
+
  }
 };
 thread_local std::unique_ptr<Output> output;
+// Start in DX11. Require a release before accepting the first F6 press.
+thread_local bool nativeSelected=true,held=true;
+thread_local bool wantQuality=false,f7Held=false;
+thread_local bool showStatus=true,statusHeld=false;
 thread_local const void* unavailable=nullptr;
 thread_local bool busy=false;
 }
@@ -138,48 +117,93 @@ void sceneStop(const void* chain) noexcept{
  }
 }
 bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& result) noexcept{
- if(!source||busy||source==unavailable||(flags&DXGI_PRESENT_TEST))return false;
+ if(!source||busy||(flags&DXGI_PRESENT_TEST))return false;
  if(output&&output->source!=source)return false;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}} guard;
  try{
+  DXGI_SWAP_CHAIN_DESC sc{};
+  if(FAILED(source->GetDesc(&sc))||!sc.OutputWindow)return false;
+#ifdef COBRA_FEED_EMBED
+  // Report the just-finished frame before switching presentation modes.
+  static thread_local unsigned frame=0,previous=~0u;
+  static thread_local ULONGLONG last=0;
+  const auto sample=portal;portal={};
+  ++frame;
+  const unsigned mask=(sample.spot?1u:0u)|(sample.point?2u:0u)|(sample.control?4u:0u)|(nativeSelected?8u:0u);
+  const auto now=GetTickCount64();
+  if(mask!=previous||now-last>=500){
+   wchar_t msg[320];
+   swprintf_s(msg,L"Path49 Portal frame=%u ms=%llu mode=%s spot81152878=%u pointB7BA1B05=%u control0EA9865F=%u candidates=%u unidentified=%u",
+      frame,now,nativeSelected?L"DX11":L"DX12",sample.spot,sample.point,sample.control,sample.draws,sample.unknown);
+   EdpeLog(msg);previous=mask;last=now;
+  }
+#endif
+  bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
+  if(statusDown&&!statusHeld&&GetForegroundWindow()==sc.OutputWindow)showStatus=!showStatus;
+  statusHeld=statusDown;
+  bool f6=(GetAsyncKeyState(VK_F6)&0x8000)!=0;
+  bool toggle=f6&&!held&&GetForegroundWindow()==sc.OutputWindow&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
+  held=f6;
+  result=S_OK;
+  if(toggle){
+   nativeSelected=!nativeSelected;
+   unavailable=nullptr;
+   EdpeLog(nativeSelected?L"Cobra manual DX11":L"Cobra manual DX12");
+   if(output){auto& r=*sceneFixture();r.reset();r.r.grid.gate={};r.compareNative=nativeSelected;}
+  }
+  bool f7=(GetAsyncKeyState(VK_F7)&0x8000)&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
+  if(f7&&!f7Held&&GetForegroundWindow()==sc.OutputWindow){
+   wantQuality=!wantQuality;
+   EdpeLog(wantQuality?L"Path49 DLSS Quality requested for DX12":L"Path49 native resolution");
+  }
+  f7Held=f7;
+  if(nativeSelected){return false;}
+  if(output&&(sc.BufferDesc.Width!=frameWidth||sc.BufferDesc.Height!=frameHeight))output.reset();
+  if(source==unavailable){Sleep(10);return true;}
   if(!output){
    auto next=std::make_unique<Output>();
-   if(!next->start(source)){unavailable=source;return false;}
-   output=std::move(next);EdpeLog(L"Cobra scene initialized, awaiting complete frame");return false;
+   if(!next->start(source)){unavailable=source;EdpeLog(L"DX12 start failed. CTRL+F6 selects DX11");return true;}
+   output=std::move(next);EdpeLog(L"Path49 live HDR, awaiting complete frame");return true;
   }
   auto& route=*sceneFixture();
-  const bool wasNative=route.compareNative;
-  if(route.comparisonKey(GetForegroundWindow()==output->gameWindow,
-      (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,(GetAsyncKeyState(VK_F6)&0x8000)!=0)){
-   EdpeLog(route.compareNative?L"Cobra comparison CTRL+F6 original DX11":L"Cobra comparison CTRL+F6 DX12 requested");
+  route.solar.tick(route.r.c.Get(),EdpeLog);
+  ComPtr<ID3D11Texture2D> back;
+  bool valid=route.state==Router::overlay && route.post.step==11 &&
+    SUCCEEDED(source->GetBuffer(0,IID_PPV_ARGS(&back))) && back==route.post.last;
+  if(output->frames%120==0){
+   wchar_t msg[128];
+   swprintf_s(msg,L"Path49 post=%u/11 verifiedBackbuffer=%u nativeHud=%u laterHDR=%u",route.post.step,unsigned(valid),unsigned(route.nativeHud),route.lateDraws);
+   EdpeLog(msg);
   }
-  // The frame already submitted in native mode has no DX12 material buffers.
-  // Full-screen station services are composited after the captured cockpit HUD.
-  const bool services=stationServicesActive();
-  route.r.panels.opaqueMenu=services;
-  route.r.panels.sideFocus=sideActive();
-  route.r.panels.docked=dockedActive();
-  if(output->services!=services){
-   output->services=services;
-   EdpeLog(services?L"Cobra Starport Services GUI focus=5":L"Cobra Starport Services closed");
+  // V192 status strip, after game post-processing, only on verified DX12 frames.
+  if(valid&&showStatus){
+   ComPtr<ID3D11Device> device;back->GetDevice(&device);
+   ComPtr<ID3D11RenderTargetView> view;
+   if(SUCCEEDED(device->CreateRenderTargetView(back.Get(),nullptr,&view))){
+    D3D11_RECT rect{12,12,44,20};
+    const float live[4]={.01f,1.f,.04f,1};
+    route.r.c->ClearView(view.Get(),live,&rect,1);
+   }
   }
-  if(wasNative||route.compareNative){
-   output->report(false);route.reset();output->show(false);return false;
+  output->report(valid);route.reset();
+  auto& renderer=route.r.renderer;
+  auto& sr=renderer.sr;
+  if(!valid||toggle)sr.reset();
+  if(sr.failed&&wantQuality){
+   wantQuality=false;
+   EdpeLog(L"Path49 DLSS unavailable, native. See EDPT-DLSS.log");
   }
-  if(!route.ready()||(flags&DXGI_PRESENT_DO_NOT_WAIT)){
-   output->report(false);route.reset();output->show(false);return false;
+  if(wantQuality!=sr.requested){
+   route.r.drain();
+   if(wantQuality){
+    wantQuality=renderer.enableQuality();
+    EdpeLog(wantQuality?L"Path49 DLSS ready for first frame":L"Path49 DLSS init failed, native");
+   }else{sr.requested=false;sr.reset();sr.status(L"off, native");}
   }
-  if(route.r.panels.candidate){
-   ComPtr<ID3D11Texture2D> buffer;
-   source->GetBuffer(0,IID_PPV_ARGS(&buffer));
-   route.r.panels.finishLate(route.r.c.Get(),buffer.Get());
-  }
-  result=output->presenter.presentFeed(route.r,interval,flags&~DXGI_PRESENT_ALLOW_TEARING);
-  if(SUCCEEDED(result)&&output->frames%20==0)output->sampleMenu();
-  output->report(SUCCEEDED(result));route.reset();
-  if(FAILED(result)){output.reset();unavailable=source;return false;}
-  output->show(true);
-  return true;
- }catch(...){EdpeLog(L"Cobra scene disabled after output exception");output.reset();unavailable=source;return false;}
+  route.r.stream.tracking=sr.requested;
+  if(!valid){output->active()->runtime.c->Flush();Sleep(1);return true;}
+  // Let the observer present the verified result once on the game's swapchain.
+  return false;
+ }catch(...){EdpeLog(L"Cobra scene disabled after output exception");output.reset();unavailable=source;result=E_FAIL;return true;}
 }
 }

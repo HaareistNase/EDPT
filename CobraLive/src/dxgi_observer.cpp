@@ -755,7 +755,7 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
     HRESULT result = S_OK;
 #ifdef COBRA_FEED_OFFLINE
     if(scenePresented){
-        // The feed already signals and flushes its D3D11 work. Only DX12 presents.
+        // Path45 suppresses incomplete frames. Verified frames use the normal Present below.
         result=fgPresentHr;
     }
     else

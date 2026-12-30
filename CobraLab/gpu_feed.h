@@ -1,3 +1,4 @@
+#include "light_layout.h"
 #pragma once
 #include <d3d11_4.h>
 #include <d3d12.h>
@@ -9,6 +10,8 @@
 #include <iostream>
 #include <stdexcept>
 namespace feed {
+// One live Output per render thread. ResizeBuffers destroys it before reinitialization.
+inline thread_local UINT frameWidth=3840,frameHeight=2160;
 using Microsoft::WRL::ComPtr;
 inline void check(HRESULT hr,int line){
  if(FAILED(hr)){std::cerr<<"HRESULT "<<std::hex<<hr<<std::dec<<" line "<<line<<"\n";throw std::runtime_error("GPU call");}
@@ -33,7 +36,7 @@ struct Lighting {
  std::array<Shared,4> maps;
  void init(ID3D11Device* a,ID3D12Device* b){
   DXGI_FORMAT formats[]={DXGI_FORMAT_R10G10B10A2_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R11G11B10_FLOAT,DXGI_FORMAT_R32G32B32A32_UINT};
-  for(int j=0;j<4;j++)maps[j].init(a,b,j==3?1024:3840,j==3?640:2160,formats[j],(j==3?D3D11_BIND_UNORDERED_ACCESS:0)|D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET);
+  for(int j=0;j<4;j++)maps[j].init(a,b,j==3?1024:frameWidth,j==3?LIGHT_ROWS:frameHeight,formats[j],(j==3?D3D11_BIND_UNORDERED_ACCESS:0)|D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET);
  }
 };
 struct Timeline {
@@ -58,7 +61,8 @@ struct Stream {
  }
 
  static constexpr UINT width=4096;
- ComPtr<ID3D11Buffer> positions;
+ ComPtr<ID3D11Buffer> positions,uvStream,idStream;
+ ComPtr<ID3D11ShaderResourceView> uvSource,idSource;
  ComPtr<ID3D11ShaderResourceView> source;
  ComPtr<ID3D11UnorderedAccessView> dest;
  ComPtr<ID3D11ComputeShader> convert;
@@ -72,18 +76,47 @@ struct Stream {
   D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
   srv.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;srv.Buffer.NumElements=capacity;
   GPU(dev->CreateShaderResourceView(positions.Get(),&srv,&source));
+  b.ByteWidth=capacity*8;
+  GPU(dev->CreateBuffer(&b,nullptr,&uvStream));
+  srv.Format=DXGI_FORMAT_R32G32_FLOAT;
+  GPU(dev->CreateShaderResourceView(uvStream.Get(),&srv,&uvSource));
+  b.ByteWidth=capacity*16;
+  GPU(dev->CreateBuffer(&b,nullptr,&idStream));
+  srv.Format=DXGI_FORMAT_R32_UINT;srv.Buffer.NumElements=capacity*4;
+  GPU(dev->CreateShaderResourceView(idStream.Get(),&srv,&idSource));
   geometry.init(dev,dx,width,rows,DXGI_FORMAT_R32G32B32A32_FLOAT,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
   GPU(dev->CreateUnorderedAccessView(geometry.texture.Get(),nullptr,&dest));
   GPU(dev->CreateComputeShader(cs->GetBufferPointer(),cs->GetBufferSize(),nullptr,&convert));
  }
- static ComPtr<ID3D11GeometryShader> passthrough(ID3D11Device* d,const void* bytes,size_t size){
-  D3D11_SO_DECLARATION_ENTRY entry{0,"SV_Position",0,0,4,0};UINT stride=16;
+ static ComPtr<ID3D11GeometryShader> passthrough(ID3D11Device* d,const void* bytes,size_t size,UINT uv=0){
+  D3D11_SO_DECLARATION_ENTRY entry[]={{0,"SV_Position",0,0,4,0},{0,"__USER_VERTEX_M_TEXCOORD",0,0,2,1},{0,"__USER_MATERIALMODULATION_DATAID",0,0,3,2},{0,"__USER_VERTEX_M_TEXCOORD",2,0,2,2}};
+  if(uv==11)uv=0;
+  UINT declarations=1+uv;
+  if(uv>=5){
+   declarations=3;
+   if(uv==5)entry[2]={0,"__USER_GLASSCOLOURTINTRANGE",0,0,4,2};
+   if(uv==6)entry[2].ComponentCount=2;
+   if(uv==7)entry[2].ComponentCount=4;
+   if(uv==8)entry[2]={0,"__USER_TEXT_COLOUR",0,0,4,2};
+   if(uv==9)entry[2]={0,"__USER_ICON_BASECOLOUR",0,0,4,2};
+   if(uv==10){
+    entry[1]={0,"TEXCOORD",4,0,2,1};
+    entry[2]={0,"TEXCOORD",4,2,2,2};
+   }
+   uv=2;
+  }else if(uv>=3){
+   declarations=uv;
+   // Secondary coordinates occupy the two unused material-ID lanes.
+   entry[2]={0,"__USER_VERTEX_M_TEXCOORD",0,2,2,2};
+   uv=2;
+  }
+  UINT stride[]={16,8,16};
   ComPtr<ID3D11GeometryShader> gs;
-  GPU(d->CreateGeometryShaderWithStreamOutput(bytes,size,&entry,1,&stride,1,0,nullptr,&gs));
+  GPU(d->CreateGeometryShaderWithStreamOutput(bytes,size,entry,declarations,stride,1+uv,0,nullptr,&gs));
   return gs;
  }
  // Only direct triangle lists with no existing SO, tessellation or geometry stage.
- template<class Draw> bool observe(ID3D11DeviceContext* ctx,ID3D11GeometryShader* gs,UINT vertices,UINT instances,Draw draw){
+ template<class Draw> bool observe(ID3D11DeviceContext* ctx,ID3D11GeometryShader* gs,UINT vertices,UINT instances,Draw draw,UINT uv=0){
   D3D11_PRIMITIVE_TOPOLOGY topology;ctx->IAGetPrimitiveTopology(&topology);
   ComPtr<ID3D11GeometryShader> old;ctx->GSGetShader(&old,nullptr,nullptr);
   ID3D11Buffer* buffers[4]{};ctx->SOGetTargets(4,buffers);
@@ -91,9 +124,9 @@ struct Stream {
   if(!gs||busy||old||topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST||!vertices||vertices%3||!instances||vertices>(capacity-count)/instances){
    draw();return false;
   }
-  UINT offset=count*16;
+  UINT offsets[]={count*16,count*8,count*16}; ID3D11Buffer* outputs[]={positions.Get(),uvStream.Get(),idStream.Get()};
   ctx->GSSetShader(gs,nullptr,0);
-  ctx->SOSetTargets(1,positions.GetAddressOf(),&offset);
+  ctx->SOSetTargets(uv==11?1:uv>=3?3:1+uv,outputs,offsets);
   draw();
   ctx->SOSetTargets(0,nullptr,nullptr);ctx->GSSetShader(nullptr,nullptr,0);
   count+=vertices*instances;return true;
@@ -101,11 +134,12 @@ struct Stream {
  // Call on an isolated compute context after all geometry and before signalling.
  void publish(ID3D11DeviceContext* ctx){
   ctx->CSSetShader(convert.Get(),nullptr,0);
+  ctx->CSSetShaderResources(12,1,uvSource.GetAddressOf());
   ctx->CSSetShaderResources(0,1,source.GetAddressOf());
   ctx->CSSetUnorderedAccessViews(0,1,dest.GetAddressOf(),nullptr);
   ctx->Dispatch(width/64,(count/3+width-1)/width,1);
   ID3D11ShaderResourceView* empty=nullptr;ID3D11UnorderedAccessView* none=nullptr;
-  ctx->CSSetShaderResources(0,1,&empty);ctx->CSSetUnorderedAccessViews(0,1,&none,nullptr);
+  ctx->CSSetShaderResources(12,1,&empty);ctx->CSSetShaderResources(0,1,&empty);ctx->CSSetUnorderedAccessViews(0,1,&none,nullptr);
   ctx->CSSetShader(nullptr,nullptr,0);
  }
 };

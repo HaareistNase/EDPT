@@ -1,21 +1,20 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not defined EDPE_ROOT exit /b 2
-if not defined DLSS_ROOT exit /b 2
-if not exist "%EDPE_ROOT%\build\EDPE_CORE.lib" exit /b 3
+if not defined DLSS_ROOT set "DLSS_ROOT=%~dp0..\NVIDIA_DLSS"
 if not exist "%DLSS_ROOT%\include\nvsdk_ngx.h" exit /b 4
 set "INCLUDE=%DLSS_ROOT%\include;%INCLUDE%"
 set "LIB=%DLSS_ROOT%\lib\Windows_x86_64\x64;%LIB%"
+if not defined EDPE_ROOT exit /b 2
+if not exist "%EDPE_ROOT%\build\EDPE_CORE.lib" exit /b 3
 cd CobraLab || exit /b 1
 if not exist feed_generated mkdir feed_generated
+if not exist feed_generated mkdir feed_generated
+fxc /nologo /T cs_5_0 /E extractPlanet /Fh feed_generated\planet.h /Vn planetShader planet.hlsl || exit /b 1
+fxc /nologo /T cs_5_0 /E terrain /Fh feed_generated\terrain.h /Vn terrainShader terrain.hlsl || exit /b 1
 dxc -DLIT -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\station.h -Vn stationShader || exit /b 1
-dxc -DLIT -T cs_6_5 -E solar gpu_draw.hlsl -Fh feed_generated\solar.h -Vn solarShader || exit /b 1
-dxc -DLIT -T cs_6_5 -E glow gpu_draw.hlsl -Fh feed_generated\glow.h -Vn glowShader || exit /b 1
-dxc -DLIT -T cs_6_5 -E filterGI gpu_draw.hlsl -Fh feed_generated\filterGI.h -Vn filterGIShader || exit /b 1
-dxc -DLIT -T cs_6_5 -E finish gpu_draw.hlsl -Fh feed_generated\finish.h -Vn finishShader || exit /b 1
-dxc -DLIT -T cs_6_5 -E compose gpu_draw.hlsl -Fh feed_generated\compose.h -Vn composeShader || exit /b 1
-for %%i in (convert isolate) do fxc /nologo /T cs_5_0 /E %%i /Fh feed_generated\%%i.h /Vn %%iShader gpu_feed.hlsl || exit /b 1
+dxc -DLIT -DDLSS_QUALITY -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\quality.h -Vn qualityShader || exit /b 1
+for %%i in (convert bake) do fxc /nologo /T cs_5_0 /E %%i /Fh feed_generated\%%i.h /Vn %%iShader gpu_feed.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E cluster /Fh feed_generated\cluster.h /Vn clusterShader gpu_grid.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E unpack /Fh feed_generated\unpack.h /Vn unpackShader gpu_unpack.hlsl || exit /b 1
 cd ..\CobraLive || exit /b 1

@@ -1,52 +1,26 @@
 #pragma once
-#include "gpu_feed.h"
+#include "triangle_material.h"
 #include <fstream>
 #include "gpu_times.h"
-#include "gpu_rr.h"
-#include <map>
+#include "dlss_quality.h"
+#include "feed_generated/quality.h"
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
-#include "feed_generated/solar.h"
-#include "feed_generated/glow.h"
-#include "feed_generated/filterGI.h"
-#include "feed_generated/finish.h"
-
-#include "feed_generated/compose.h"
 #endif
 namespace feed {
 struct Renderer {
  FrameTimes times;
- RayReconstruction rr;
- ComPtr<ID3D12PipelineState> compose;
- ComPtr<ID3D12Resource> oldVertices,ranges;
- std::vector<Stream::Span> preceding;
- void match(const Stream& stream){
-  rr.data.history=0;
-  if(stream.spans.size()>65536){preceding.clear();return;}
-  std::map<Stream::DrawKey,UINT> offsets,counts;
-  for(auto& d:preceding)if(!offsets.emplace(d.key,d.start).second)offsets[d.key]=UINT_MAX;
-  for(auto& d:stream.spans)counts[d.key]++;
-  unsigned matched=0;
-  void* mapped;GPU(ranges->Map(0,nullptr,&mapped));auto ptr=static_cast<UINT*>(mapped);
-  for(auto& d:stream.spans){
-   auto it=offsets.find(d.key);
-   *ptr++=d.start;
-   UINT index=counts[d.key]==1 && it!=offsets.end()?it->second:UINT_MAX;
-   if(index!=UINT_MAX)matched++;
-   *ptr++=index;
-  }
-  ranges->Unmap(0,nullptr);
-  if(matched)rr.data.history=UINT(stream.spans.size());
-  preceding=stream.spans;
- }
+ Quality sr;
+ ComPtr<ID3D12PipelineState> qualityPSO;
+ ComPtr<ID3D12Resource> detailChain,detailSource;
  ComPtr<ID3D12Device5> device;
- ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,output;
+ ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
- ComPtr<ID3D12PipelineState> pipeline,solar,glow,filterGI,finish;
- ComPtr<ID3D12Resource> hdr;
+ ComPtr<ID3D12PipelineState> pipeline;
  ComPtr<ID3D12DescriptorHeap> heap;
  D3D12_RAYTRACING_GEOMETRY_DESC geo{};
  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bottom{},top{};
+ D3D12_PLACED_SUBRESOURCE_FOOTPRINT positionFootprint{};
  UINT maxVertices=0;
  ComPtr<ID3D12Resource> buffer(UINT64 size,D3D12_RESOURCE_STATES state,bool writable=false,bool cpu=false){
   D3D12_HEAP_PROPERTIES h{};h.Type=cpu?D3D12_HEAP_TYPE_UPLOAD:D3D12_HEAP_TYPE_DEFAULT;
@@ -56,8 +30,10 @@ struct Renderer {
   GPU(device->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&b,state,nullptr,IID_PPV_ARGS(&result)));
   return result;
  }
- void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& glare,Shared& sky,Lighting& lights,bool lit){
+ void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Lighting& lights,bool lit,TriangleMaterials& tri){
   device=d;maxVertices=stream.capacity/3*3;
+  const auto geometryDesc=stream.geometry.resource->GetDesc();
+  d->GetCopyableFootprints(&geometryDesc,0,1,0,&positionFootprint,nullptr,nullptr,nullptr);
   positions=buffer(UINT64(stream.capacity)*16,D3D12_RESOURCE_STATE_COPY_DEST);
   geo.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;geo.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
   geo.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;geo.Triangles.VertexCount=maxVertices;
@@ -81,41 +57,53 @@ struct Renderer {
   bottom.DestAccelerationStructureData=blas->GetGPUVirtualAddress();
   top.ScratchAccelerationStructureData=bottom.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
   D3D12_HEAP_PROPERTIES h{};h.Type=D3D12_HEAP_TYPE_DEFAULT;
-  auto desc=albedo.resource->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;desc.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN;
-  GPU(d->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,nullptr,IID_PPV_ARGS(&output)));
-  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,18,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,19,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
   GPU(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
+  if(lit){
+   detailSource=tri.detailBC4.resource;
+   D3D12_RESOURCE_DESC detail{};
+   detail.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;detail.Width=detail.Height=1024;
+   detail.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;detail.MipLevels=11;
+   detail.DepthOrArraySize=detail.SampleDesc.Count=1;
+   GPU(d->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&detail,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&detailChain)));
+  }
   auto cpu=heap->GetCPUDescriptorHandleForHeapStart();
-  for(auto p:{albedo.resource.Get(),hud.resource.Get(),lights.maps[0].resource.Get(),lights.maps[1].resource.Get(),lights.maps[2].resource.Get(),lights.maps[3].resource.Get(),lit?glare.resource.Get():hud.resource.Get(),lit?sky.resource.Get():hud.resource.Get()}){
+  for(auto p:{albedo.resource.Get(),lit?tri.uv.resource.Get():hud.resource.Get(),lights.maps[0].resource.Get(),lights.maps[1].resource.Get(),lights.maps[2].resource.Get(),lights.maps[3].resource.Get(),lit?tri.atlas.resource.Get():hud.resource.Get(),lit?sky.resource.Get():hud.resource.Get(),lit?tri.index.resource.Get():hud.resource.Get(),lit?tri.layerAtlas.resource.Get():hud.resource.Get(),lit?detailChain.Get():hud.resource.Get()}){
    d->CreateShaderResourceView(p,nullptr,cpu);cpu.ptr+=d->GetDescriptorHandleIncrementSize(hd.Type);
   }
-  d->CreateUnorderedAccessView(output.Get(),nullptr,nullptr,cpu);
   if(lit){
-   rr.init(d);
-   if(rr.data.enabled){
-    oldVertices=buffer(UINT64(stream.capacity)*16,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ranges=buffer(65536*8,D3D12_RESOURCE_STATE_GENERIC_READ,false,true);
-    stream.tracking=true;
-   }
-   constexpr UINT bytes=8*(3840*2160+4*960*540+6)+12*3840*2160;
-   hdr=buffer(bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
-   D3D12_UNORDERED_ACCESS_VIEW_DESC view{};view.ViewDimension=D3D12_UAV_DIMENSION_BUFFER;
-   view.Format=DXGI_FORMAT_R32_TYPELESS;view.Buffer.NumElements=bytes/4;view.Buffer.Flags=D3D12_BUFFER_UAV_FLAG_RAW;
-   cpu.ptr+=d->GetDescriptorHandleIncrementSize(hd.Type);
-   d->CreateUnorderedAccessView(hdr.Get(),nullptr,&view,cpu);
-   for(auto& t:rr.tex){
-    cpu.ptr+=d->GetDescriptorHandleIncrementSize(hd.Type);
-    D3D12_UNORDERED_ACCESS_VIEW_DESC nullView{};
-    nullView.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;nullView.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
-    d->CreateUnorderedAccessView(t.Get(),nullptr,t?nullptr:&nullView,cpu);
-   }
+   if(!hdr)throw std::logic_error("shared HDR unavailable");
+   auto step=d->GetDescriptorHandleIncrementSize(hd.Type);
+   d->CreateUnorderedAccessView(hdr.Get(),nullptr,nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(preFlare.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(glare.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(cones.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(planet.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   // Valid null descriptors until the first opt-in, after both slots drain.
+   D3D12_UNORDERED_ACCESS_VIEW_DESC empty{};
+   empty.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;empty.Format=DXGI_FORMAT_R32_FLOAT;
+   for(int i=0;i<3;i++){d->CreateUnorderedAccessView(nullptr,nullptr,&empty,cpu);cpu.ptr+=step;}
+  }else throw std::logic_error("full scene required");
+  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,15,0,12},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,3,1,0,16}};
+  D3D12_ROOT_PARAMETER params[6]{};
+  params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+  params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={5,ranges};
+  params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+  params[2].Descriptor.ShaderRegister=11;
+  D3D12_STATIC_SAMPLER_DESC samp{};
+  samp.Filter=D3D12_FILTER_ANISOTROPIC;samp.MaxAnisotropy=16;
+  samp.AddressU=samp.AddressV=samp.AddressW=D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+  samp.MaxLOD=12;samp.ComparisonFunc=D3D12_COMPARISON_FUNC_NEVER;
+  D3D12_STATIC_SAMPLER_DESC samplers[]={samp,samp};
+  auto& clamp=samplers[1];clamp.ShaderRegister=1;
+  clamp.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+  clamp.AddressU=clamp.AddressV=clamp.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[3].Constants={0,0,6};
+  for(UINT j=4;j<6;j++){
+   params[j].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+   params[j].Descriptor.ShaderRegister=19+j-4;
   }
-  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,8,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,10,0,0,8}};
-  D3D12_ROOT_PARAMETER params[5]{};params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
-  params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={2,ranges};
-  params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[2].Constants={0,0,6};
-  for(UINT j=3;j<5;j++){params[j].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[j].Descriptor.ShaderRegister=j+6;}
-  D3D12_ROOT_SIGNATURE_DESC rd{5,params};ComPtr<ID3DBlob> blob;
+  D3D12_ROOT_SIGNATURE_DESC rd{6,params,2,samplers};ComPtr<ID3DBlob> blob;
   GPU(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr));
   GPU(d->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)));
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
@@ -126,56 +114,43 @@ struct Renderer {
   D3D12_COMPUTE_PIPELINE_STATE_DESC pd{root.Get(),{code.data(),code.size()}};
 #endif
   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pipeline)));
-  if(lit){
-#if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
-   pd.CS={solarShader,sizeof(solarShader)};
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&solar)));
-   pd.CS={glowShader,sizeof(glowShader)};
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&glow)));
-   pd.CS={filterGIShader,sizeof(filterGIShader)};
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&filterGI)));
-   pd.CS={finishShader,sizeof(finishShader)};
-#else
-   std::ifstream gi("gpu_glow.bin",std::ios::binary),post("gpu_finish.bin",std::ios::binary);
-   std::vector<char> g((std::istreambuf_iterator<char>(gi)),{}),f((std::istreambuf_iterator<char>(post)),{});
-   std::ifstream star("gpu_solar.bin",std::ios::binary);
-   std::vector<char> sc((std::istreambuf_iterator<char>(star)),{});
-   pd.CS={sc.data(),sc.size()};
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&solar)));
-   pd.CS={g.data(),g.size()};
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&glow)));
-   std::ifstream denoise("gpu_filterGI.bin",std::ios::binary);
-   std::vector<char> filtered((std::istreambuf_iterator<char>(denoise)),{});
-   pd.CS={filtered.data(),filtered.size()};
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&filterGI)));
-   pd.CS={f.data(),f.size()};
-#endif
-   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&finish)));
-   if(rr.data.enabled){
-#if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
-
-
-    pd.CS={composeShader,sizeof(composeShader)};
-#else
-    std::ifstream cf("gpu_compose.bin",std::ios::binary);
-    std::vector<char> cb((std::istreambuf_iterator<char>(cf)),{});
-
-
-    pd.CS={cb.data(),cb.size()};
-#endif
-    GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&compose)));
-   }
-  }
  }
- void record(ID3D12GraphicsCommandList4* l,const Stream& s,ID3D12Resource* target){
+ bool enableQuality(){
+  sr.reset();
+  if(sr.failed)return false;
+  if(!qualityPSO){
+   if(!sr.init(device.Get()))return false;
+   try{
+    sr.previous=buffer(positions->GetDesc().Width,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    for(auto& t:sr.table)t=buffer(65536*8,D3D12_RESOURCE_STATE_GENERIC_READ,false,true);
+    auto h=heap->GetCPUDescriptorHandleForHeapStart();
+    auto step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    h.ptr+=16*step;
+    for(auto& t:sr.input){device->CreateUnorderedAccessView(t.Get(),nullptr,nullptr,h);h.ptr+=step;}
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{root.Get(),{qualityShader,sizeof(qualityShader)}};
+    GPU(device->CreateComputePipelineState(&pd,IID_PPV_ARGS(&qualityPSO)));
+   }catch(...){return sr.fail(L"resources unavailable, native");}
+  }
+  sr.requested=true;return true;
+ }
+ void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers){
   if(!s.count||s.count%3||s.count>maxVertices)throw std::invalid_argument("invalid geometry");
   auto transition=[&](ID3D12Resource* res,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){
-   D3D12_RESOURCE_BARRIER x{};x.Transition={res,0,a,b};l->ResourceBarrier(1,&x);
+   D3D12_RESOURCE_BARRIER x{};x.Transition={res,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,a,b};l->ResourceBarrier(1,&x);
   };
+  if(detailChain){
+   transition(detailChain.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+   D3D12_TEXTURE_COPY_LOCATION from{},to{};
+   from.pResource=detailSource.Get();to.pResource=detailChain.Get();
+   for(UINT dim=1024;dim;dim>>=1,++to.SubresourceIndex){
+    UINT x=2048-2*dim;D3D12_BOX box{x,0,0,x+dim,dim,1};
+    l->CopyTextureRegion(&to,0,0,0,&from,&box);
+   }
+   transition(detailChain.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  }
   times.stamp(l,0);
   D3D12_TEXTURE_COPY_LOCATION dst{},src{};dst.pResource=positions.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-  src.pResource=s.geometry.resource.Get();auto desc=src.pResource->GetDesc();
-  device->GetCopyableFootprints(&desc,0,1,0,&dst.PlacedFootprint,nullptr,nullptr,nullptr);
+  src.pResource=s.geometry.resource.Get();dst.PlacedFootprint=positionFootprint;
   D3D12_BOX box{0,0,0,Stream::width,(s.count+Stream::width-1)/Stream::width,1};
   l->CopyTextureRegion(&dst,0,0,0,&src,&box);
   transition(positions.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -186,53 +161,45 @@ struct Renderer {
   l->BuildRaytracingAccelerationStructure(&bottom,0,nullptr);l->ResourceBarrier(1,&fence);
   l->BuildRaytracingAccelerationStructure(&top,0,nullptr);l->ResourceBarrier(1,&fence);
   times.stamp(l,2);
-  rr.begin(l);
-  auto& config=rr.data;
-  if(config.enabled)match(s);
-  auto bind=[&](){
-  l->SetComputeRootSignature(root.Get());
-  l->SetComputeRootShaderResourceView(3,(oldVertices?oldVertices:positions)->GetGPUVirtualAddress());
-  l->SetComputeRootShaderResourceView(4,(ranges?ranges:positions)->GetGPUVirtualAddress());
-  l->SetComputeRoot32BitConstants(2,6,&config,0);l->SetPipelineState(pipeline.Get());
-  l->SetDescriptorHeaps(1,heap.GetAddressOf());l->SetComputeRootShaderResourceView(0,tlas->GetGPUVirtualAddress());
-  l->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart());
-  };bind();
-  if(hdr){
-   l->SetPipelineState(solar.Get());l->Dispatch(1,1,1);
-   l->ResourceBarrier(1,&fence);l->SetPipelineState(pipeline.Get());
+  bool use=sr.requested&&sr.create(l);
+  auto shade=[&](bool low){
+   l->SetComputeRootSignature(root.Get());
+   l->SetPipelineState(low?qualityPSO.Get():pipeline.Get());
+   l->SetDescriptorHeaps(1,heap.GetAddressOf());
+   sr.config.layers=layers;
+   l->SetComputeRoot32BitConstants(3,6,&sr.config,0);
+   l->SetComputeRootShaderResourceView(0,tlas->GetGPUVirtualAddress());
+   l->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart());
+   l->SetComputeRootShaderResourceView(2,positions->GetGPUVirtualAddress());
+   if(low){
+    l->SetComputeRootShaderResourceView(4,sr.previous->GetGPUVirtualAddress());
+    l->SetComputeRootShaderResourceView(5,sr.table[times.current]->GetGPUVirtualAddress());
+   }
+   l->Dispatch(((low?sr.config.w:frameWidth)+7)/8,((low?sr.config.h:frameHeight)+7)/8,1);
+  };
+  transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  if(use){
+   sr.match(s,times.current);
+   shade(true);
+   constexpr auto read=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+   constexpr auto write=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+   for(auto& t:sr.input)transition(t.Get(),write,read);
+   use=sr.evaluate(l,hdr.Get());
+   for(auto& t:sr.input)transition(t.Get(),read,write);
+   if(use){
+    transition(sr.previous.Get(),read,D3D12_RESOURCE_STATE_COPY_DEST);
+    transition(positions.Get(),read,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    l->CopyBufferRegion(sr.previous.Get(),0,positions.Get(),0,UINT64(s.count)*16);
+    transition(positions.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,read);
+    transition(sr.previous.Get(),D3D12_RESOURCE_STATE_COPY_DEST,read);
+   }else l->ResourceBarrier(1,&fence);
   }
-  l->Dispatch((config.w+7)/8,(config.h+7)/8,1);
+  if(!use)shade(false);
+  transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
   times.stamp(l,5);
-  if(hdr){
-   l->ResourceBarrier(1,&fence);l->SetPipelineState(glow.Get());l->Dispatch((config.w+31)/32,(config.h+31)/32,1);
-  }
-  if(hdr){
-   l->ResourceBarrier(1,&fence);l->SetPipelineState(filterGI.Get());l->Dispatch(120,68,1);
-  }
   times.stamp(l,6);
-  if(hdr){
-   l->ResourceBarrier(1,&fence);l->SetPipelineState(finish.Get());l->Dispatch((config.w+7)/8,(config.h+7)/8,1);
-  }
-  if(config.enabled){
-   auto ua=D3D12_RESOURCE_STATE_UNORDERED_ACCESS,sr=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-   auto& t=rr.tex;
-   for(int i=0;i<8;i++)if(i!=3)transition(t[i].Get(),ua,sr);
-   bool success=rr.evaluate(l);
-   for(int i=0;i<8;i++)if(i!=3)transition(t[i].Get(),sr,ua);
-   l->ResourceBarrier(1,&fence);bind();l->SetPipelineState(compose.Get());l->Dispatch(480,270,1);
-   if(!success){config=RayReconstruction::Constants{};rr.status(L"RR evaluation failed. Native");}
-  }
   times.stamp(l,3);
-  if(config.enabled){
-   positions.Swap(oldVertices);
-   geo.Triangles.VertexBuffer.StartAddress=positions->GetGPUVirtualAddress();
-  }
   transition(positions.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
-  transition(output.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
-  transition(target,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_COPY_DEST);
-  l->CopyResource(target,output.Get());
-  transition(target,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PRESENT);
-  transition(output.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   times.stamp(l,4);
  }
 };

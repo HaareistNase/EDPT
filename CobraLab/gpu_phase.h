@@ -11,7 +11,7 @@ constexpr Digest digest(const char* hex){
  }
  return bytes;
 }
-enum class Phase {other,lamp,screen,effects,atmosphere,instruments,cabin,panel,flare,tail};
+enum class Phase {other,lamp,screen,effects,atmosphere,instruments,cabin,panel,flare,tail,volume,beam,halo,limb,arcs,clouds,air,sprites,streaks,glow,terrainEnd,displayBase,signage,padLight};
 inline Phase identify(Digest v,Digest p){
  if(v==digest("26e00c3a39e1656d7b2ce1e9e66d7e49")&&
     (p==digest("0ea9865fc29fb66176a97189ebe940ff")||p==digest("b7ba1b05748956cfa8842a3852455a4e")))return Phase::lamp;
@@ -24,6 +24,23 @@ inline Phase identify(Digest v,Digest p){
  if(v==digest("107267b1ba418e1faec2a83d7ee4b5e9")&&p==digest("de0e3533e6bc5685fcc87a707a35237a"))return Phase::cabin;
  if(v==digest("27201caab1ec32a7a4a8d2732cbfec99")&&p==digest("ae914dfefbea0290121ab6566ef53d5e"))return Phase::flare;
  if(v==digest("3732904a912db3cb248749c4a90e71c5")&&p==digest("706484e380f7d2da7d7bca5dde718e97"))return Phase::tail;
+ if(v==digest("d78f5c3f90f0b4c6cd6c41cfc34cd968")&&p==digest("3655c9ef7b518645136c801d6f49301d"))return Phase::volume;
+ if(v==digest("4ff782a08c7e6b7977bdcb3bee5e66a3")&&p==digest("0f8b78d23adc89894bb455ecc1607dac"))return Phase::beam;
+ if(v==digest("f774955b2d0c4c91fe1a15cb531aa7e2")&&p==digest("bfbcc4edf9946177905d22e99866dc46"))return Phase::halo;
+ if(v==digest("9daaf46d9932e629a534e362539dad0a")&&p==digest("56dd2a63dce96bbd209f86dd80861508"))return Phase::limb;
+ if(v==digest("e664b02135c44c69c00d926a778a8633")&&p==digest("38f143acd0841e15497380c7f4c99570"))return Phase::arcs;
+ if(v==digest("4b01bdbf06df668fd73f412414c6aefc")&&p==digest("d3541105b9b22d94d27ab0ff655ad7ff"))return Phase::clouds;
+ if(v==digest("bf4677fcaeb02613fe1a5e139e815050")&&p==digest("13952397e9d0b83c77ddf5fd0cb8dd2a"))return Phase::air;
+ if(v==digest("2e84f0fa60299f72da90fa60e19b99a6")&&p==digest("ae826aea936cc7a89f381866d566bd08"))return Phase::sprites;
+ if(v==digest("9c1537335cd5cbacfddf4882b8ce8678")&&p==digest("63dc478ddbe9f0645efb75541cfab2a9"))return Phase::streaks;
+ if(v==digest("9ffeb37e281454115b81cd260740a00a")&&p==digest("aad7419988bc86cb68e9c2c0da1cc3c0"))return Phase::glow;
+ if(v==digest("e47006300edd2f71b50b383fd903bca1")&&p==digest("5ad9a37b32b33a7e1a81ec59e1063d7e"))return Phase::terrainEnd;
+ if(v==digest("643b59c080832633a50aed57ac651749")&&p==digest("c7f4f552ed5148df64fe7ddaec74d73f"))return Phase::displayBase;
+ if(v==digest("9c1b7a89583944a63e6a98ca0eec68cb")&&p==digest("83aade37c7dd64045a20b3e557c60248"))return Phase::signage;
+ // 129543:21189/21197, 240547:17280/17288, 242877:19641/19649.
+ if(v==digest("25c91b51ef9ad43208041d7f9d8512bc")&&
+    (p==digest("417b5e3da3532733763f67bc5fe035ea")||
+     p==digest("ee721239b912aef2b09e5a60dc8f916c")))return Phase::padLight;
  return Phase::other;
 }
 inline Phase boundPhase(ID3D11DeviceContext* c){
