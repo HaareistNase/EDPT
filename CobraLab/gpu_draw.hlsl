@@ -7,35 +7,13 @@ Texture2D<float3> emission : register(t5);
 Texture2D<uint4> records : register(t6);
 Texture2D<float3> beforeFlare : register(t15);
 Texture2D<float3> afterFlare : register(t16);
-cbuffer LayerFlags : register(b0) { uint activeLayers; uint2 renderSize; uint historyValid; float2 jitter; };
+cbuffer LayerFlags : register(b0) { uint activeLayers;  };
 Texture2D<float4> planetHDR : register(t18);
 Texture2D<float3> cones : register(t17);
 Texture2D<float3> sky : register(t8);
 RWTexture2D<float4> image : register(u0);
 
-#ifdef DLSS_QUALITY
-RWTexture2D<float4> lowColor:register(u1);
-RWTexture2D<float> lowDepth:register(u2);
-RWTexture2D<float2> velocity:register(u3);
-StructuredBuffer<float4> oldVertices:register(t19);
-StructuredBuffer<uint2> drawRanges:register(t20);
-// Only unambiguous draws have a previous stream offset.
-float2 reproject(uint vertex,float2 bary,float3 current,float focal,uint2 extent){
- uint left=0,right=historyValid;
- while(left<right){
-  uint mid=(left+right)/2;
-  if(drawRanges[mid].x<=vertex)left=mid+1;else right=mid;
- }
- if(!left)return 0;
- uint2 span=drawRanges[left-1];
- if(span.y==0xffffffffu)return 0;
- uint i=span.y+(vertex-span.x);
- float3 old=oldVertices[i].xyz*(1-bary.x-bary.y)+oldVertices[i+1].xyz*bary.x+oldVertices[i+2].xyz*bary.y;
- if(old.z<=.025 || abs(old.z-current.z)>.25*current.z)return 0;
- float2 mv=(old.xy/old.z-current.xy/current.z)*float2(focal,-focal)*renderSize/float2(extent);
- return all(abs(mv)<renderSize*.25)?mv:0;
-}
-#endif
+
 bool overlay(uint4 r){
     if(r.y==0xffffffff)return false;
     if(r.y==0xfffffffe)return r.x==20||r.x==21||r.x>=30;
@@ -73,16 +51,9 @@ bool accepts(uint4 record,uint primitive,float2 bary,bool front,float distanceTo
 [numthreads(8,8,1)]
 void main(uint2 p : SV_DispatchThreadID) {
     uint2 extent;image.GetDimensions(extent.x,extent.y);
-#ifdef DLSS_QUALITY
-    uint2 q=p;
-    if(any(q>=renderSize))return;
-    float2 samplePos=(float2(q)+.5+jitter)*float2(extent)/float2(renderSize);
-    p=min(uint2(samplePos),extent-1);
-    lowDepth[q]=0;velocity[q]=0;
-#else
     if(any(p>=extent))return;
     float2 samplePos=float2(p)+.5;
-#endif
+
 #ifdef LIT
     // Neither sky nor a verified native planet pixel uses a primary hit.
     bool surface=any(base[p]) || any(normals[p]) || any(specular[p]);
@@ -101,11 +72,8 @@ void main(uint2 p : SV_DispatchThreadID) {
             float3 delta=afterFlare[p]-beforeFlare[p];
             if(all(isfinite(delta)))rgb+=max(0,delta);
         }
-#ifdef DLSS_QUALITY
-        lowColor[q]=float4(rgb,0);
-#else
         image[p]=float4(rgb,0);
-#endif
+
         return;
     }
 #endif
@@ -158,6 +126,7 @@ void main(uint2 p : SV_DispatchThreadID) {
     uint hitSolid=id;
     float2 solidBary=visible?hit.CommittedTriangleBarycentrics():0;
     if(visible)ray.TMax=hit.CommittedRayT();
+
 #ifdef NORMAL_DECAL_AUDIT
     // DX11 reads a snapshot and replaces GB0.yz. Last submitted visible
     // decal wins, independently of BVH visitation and material binding.
@@ -237,15 +206,8 @@ void main(uint2 p : SV_DispatchThreadID) {
         float3 flareDelta=afterFlare[p]-beforeFlare[p];
         radiance+=all(isfinite(flareDelta)) ? max(0,flareDelta) : 0;
     }
-#ifdef DLSS_QUALITY
-    lowColor[q]=float4(radiance,vis);
-    if(visible){
-        lowDepth[q]=saturate(.025/ray.TMax);
-        if(historyValid)velocity[q]=reproject(3*hitSolid,solidBary,ray.Direction*ray.TMax,focal,extent);
-    }
-#else
     image[p]=float4(radiance,vis);
-#endif
+
 #elif defined(SPEC_AUDIT)
     image[p]=float4(bound?saturate(mat.f0):specular[p].rgb,1);
 #elif defined(PRIM_AUDIT)

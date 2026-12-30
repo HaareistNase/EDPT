@@ -49,16 +49,6 @@ struct Timeline {
  }
 };
 struct Stream {
- using DrawKey=std::array<uintptr_t,11>;
- struct Span { DrawKey key; UINT start; };
- std::vector<Span> spans;
- bool tracking=false;
- void track(ID3D11DeviceContext* ctx,ID3D11GeometryShader* gs,UINT vertices,UINT instances,UINT first,UINT start,INT baseVertex){
-  if(!tracking)return;
-  ComPtr<ID3D11Buffer> vb,ib;UINT stride=0,offset=0,io=0;DXGI_FORMAT format{};
-  ctx->IAGetVertexBuffers(0,1,&vb,&stride,&offset);ctx->IAGetIndexBuffer(&ib,&format,&io);
-  spans.push_back({{uintptr_t(vb.Get()),uintptr_t(ib.Get()),uintptr_t(gs),stride,offset,io,vertices,instances,first,start,UINT(baseVertex)},count});
- }
 
  static constexpr UINT width=4096;
  ComPtr<ID3D11Buffer> positions,uvStream,idStream;

@@ -12,6 +12,8 @@ struct TriangleMaterials {
  ComPtr<ID3D11UnorderedAccessView> layerPixels,pixels,links,coords;
  ComPtr<ID3D11ComputeShader> bake;
  ComPtr<ID3D11Buffer> params;
+ ComPtr<ID3DDeviceContextState> bakeState;
+ bool bakeBound=false;
  using Key=std::tuple<ID3D11ShaderResourceView*,ID3D11ShaderResourceView*,ID3D11ShaderResourceView*,bool>;
  struct Tile {UINT x,y,w,h; ComPtr<ID3D11ShaderResourceView> metal,color,detailMap;};
  std::map<Key,Tile> tiles;
@@ -216,18 +218,22 @@ struct TriangleMaterials {
  ComPtr<ID3D11ShaderResourceView> tint,metal,color,detailMap,mod,volA,volB;
  ComPtr<ID3D11Buffer> gains;
  UINT offset=0,size=0;
- void finish(ID3D11DeviceContext4* c,ID3DDeviceContextState* isolated,ID3D11ShaderResourceView* ids){
+ void finish(ID3D11DeviceContext4* c,ID3D11ShaderResourceView* ids){
   auto count=data[5];
-  ComPtr<ID3DDeviceContextState> prev;c->SwapDeviceContextState(isolated,&prev);
-  c->UpdateSubresource(params.Get(),0,nullptr,data.data(),0,0);
-  c->CSSetShader(bake.Get(),nullptr,0);
-  c->CSSetConstantBuffers(1,1,params.GetAddressOf());
+  ComPtr<ID3DDeviceContextState> prev;c->SwapDeviceContextState(bakeState.Get(),&prev);
+  // Only this pass uses bakeState. Keep immutable bindings across draw calls.
+  if(!bakeBound){
+   c->CSSetShader(bake.Get(),nullptr,0);
+   c->CSSetConstantBuffers(1,1,params.GetAddressOf());
+   ID3D11UnorderedAccessView* targets[]={pixels.Get(),links.Get(),layerPixels.Get(),detailPixels.Get()};
+   c->CSSetUnorderedAccessViews(1,4,targets,nullptr);
+   bakeBound=true;
+  }
   if(!gains)c->CSSetConstantBuffers(2,1,gains.GetAddressOf());
   else if(!offset && size%16)c->CSSetConstantBuffers(2,1,gains.GetAddressOf());
   else c->CSSetConstantBuffers1(2,1,gains.GetAddressOf(),&offset,&size);
   ID3D11ShaderResourceView* src[]={metal.Get(),color.Get(),tint.Get(),ids,detailMap.Get(),mod.Get(),volA.Get(),volB.Get()};
-  ID3D11UnorderedAccessView* dst[]={pixels.Get(),links.Get(),layerPixels.Get(),detailPixels.Get()};
-  c->CSSetShaderResources(1,8,src);c->CSSetUnorderedAccessViews(1,4,dst,nullptr);
+  c->CSSetShaderResources(1,8,src);
   if(data[7]==512){
    for(auto& l:pending){
     auto upload=data;
@@ -237,9 +243,9 @@ struct TriangleMaterials {
     UINT groups=(footprint(l.w,l.h)+63)/64;
     c->Dispatch(std::min(1024u,groups),(groups+1023)/1024,1);
    }
-   c->UpdateSubresource(params.Get(),0,nullptr,data.data(),0,0);
    count=std::max(count,11+data[1]);
   }
+  c->UpdateSubresource(params.Get(),0,nullptr,data.data(),0,0);
   // One group per 64 triangles followed by one per 64 texels across all mip levels.
   UINT groups=(count+63)/64+(data[6]?(footprint(data[2],data[3])+63)/64:0u);
   c->Dispatch(std::min(1024u,groups),(groups+1023)/1024,1);

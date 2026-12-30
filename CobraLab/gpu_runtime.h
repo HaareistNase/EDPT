@@ -53,13 +53,15 @@ struct Runtime {
   if(full)grid.init(a,lights,cluster,decoder);
   if(full)panels.init(a,preFlare,glare,sky,isolate);
   if(full)planet.init(a,d,panels.fallbackSky.Get());
-  if(full)tri.init(a,d,isolate);
+  if(full){
+   tri.init(a,d,isolate);
+   GPU(a->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,&tri.bakeState));
+  }
   D3D12_FEATURE_DATA_FORMAT_SUPPORT support{DXGI_FORMAT_R11G11B10_FLOAT};
   GPU(d->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&support,sizeof(support)));
   if(!(support.Support2&D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))throw std::runtime_error("HDR store unavailable");
   traced.init(a,d,frameWidth,frameHeight,support.Format,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
   renderer.hdr=traced.resource;
-  renderer.times.init(d,q);
   renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,lights,full,tri);
   for(auto& x:commands){
    GPU(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&x.alloc)));
@@ -72,13 +74,10 @@ struct Runtime {
   const UINT64 target=times.slot[index].ready;
   if(!target)return;
   if(sync.second->GetCompletedValue()<target){
-   using Clock=std::chrono::steady_clock;
-   const auto before=Clock::now();
    GPU(sync.second->SetEventOnCompletion(target,nullptr));
-   times.wait=std::chrono::duration<double,std::milli>(Clock::now()-before).count();
   }
   GPU(renderer.device->GetDeviceRemovedReason());
-  times.collect(index);
+  times.slot[index].ready=0;
  }
  void drain(){
   // After explicit drains, keep the newest valid GPU sample.
@@ -90,7 +89,7 @@ struct Runtime {
   // trace() already queued the wait before copying HDR on this same context.
   hasCones=hasFlare=false;planet.begin();
   tri.begin();if(full){UINT zero[4]{};c->ClearUnorderedAccessViewUint(tri.links.Get(),zero);}
-  grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;stream.spans.clear();panels.begin();materials=false;active=true;
+  grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;panels.begin();materials=false;active=true;
  }
  void inputs(ID3D11Texture2D* base,const std::array<ComPtr<ID3D11Texture2D>,3>& maps){
   if(!active||materials)throw std::logic_error("material order");
@@ -135,17 +134,15 @@ struct Runtime {
   // Only CPU command recording overlaps the preceding GPU submission.
   auto& times=renderer.times;
   times.current=UINT((done/2)%FrameTimes::slots);
-  times.wait=0;
   retire(times.current);
   auto& alloc=commands[times.current].alloc;
   auto& l=commands[times.current].list;
   GPU(alloc->Reset());GPU(l->Reset(alloc.Get(),nullptr));
-  times.stamp(l.Get(),7);
   renderer.record(l.Get(),stream,UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2);GPU(l->Close());
   GPU(queue->Wait(sync.second.Get(),done+1));
   ID3D12CommandList* list=l.Get();queue->ExecuteCommandLists(1,&list);
   GPU(queue->Signal(sync.second.Get(),done+2));done+=2;active=false;
-  times.slot[times.current].ready=done;times.submitted=done/2;
+  times.slot[times.current].ready=done;
   // The next producer signal follows this copy on the immediate context.
   GPU(c->Wait(sync.first.Get(),done));
   copyHDR(scene);

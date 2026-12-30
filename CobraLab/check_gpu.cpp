@@ -26,6 +26,25 @@ int main(int argc,char** argv)try{
  if(frameWidth<32||frameHeight<32||frameWidth>8192||frameHeight>8192)return 7;
  auto run=std::make_unique<Runtime>();
  run->init(a.Get(),c.Get(),d.Get(),q.Get(),blob(convertShader).Get(),blob(bakeShader).Get(),blob(clusterShader).Get(),blob(unpackShader).Get());
+ // Empty workload checks state persistence and restoration without gameplay data.
+ for(int pass=0;pass<4;++pass){
+  auto& m=run->tri;
+  m.finish(c.Get(),run->stream.idSource.Get());
+  ComPtr<ID3D11ComputeShader> cs;
+  c->CSGetShader(&cs,nullptr,nullptr);
+  if(cs)return 41;
+  ComPtr<ID3DDeviceContextState> original;
+  c->SwapDeviceContextState(m.bakeState.Get(),&original);
+  c->CSGetShader(&cs,nullptr,nullptr);
+  ComPtr<ID3D11Buffer> cb;c->CSGetConstantBuffers(1,1,&cb);
+  ID3D11UnorderedAccessView* views[4]{};
+  c->CSGetUnorderedAccessViews(1,4,views);
+  if(cs.Get()!=m.bake.Get()||cb.Get()!=m.params.Get()||views[0]!=m.pixels.Get()||
+     views[1]!=m.links.Get()||views[2]!=m.layerPixels.Get()||views[3]!=m.detailPixels.Get())return 42;
+  for(auto view:views)view->Release();
+  c->SwapDeviceContextState(original.Get(),nullptr);
+ }
+ puts("Material bindings and caller CS restored across 4 swaps");
  auto& t=run->sync;
  const UINT N=frameWidth*frameHeight;
  std::vector<UINT> pixels(N);
@@ -57,10 +76,8 @@ int main(int argc,char** argv)try{
   run->retire(times.current);
   auto& slot=run->commands[times.current];
   GPU(slot.alloc->Reset());auto l=slot.list.Get();GPU(l->Reset(slot.alloc.Get(),nullptr));
-  times.stamp(l,7);times.stamp(l,0);
   // Real capture data in place of scene shading. Shared resources decay to COMMON.
   l->CopyResource(run->traced.resource.Get(),run->sky.resource.Get());
-  for(UINT j:{1u,2u,5u,6u,3u,4u})times.stamp(l,j);
   GPU(l->Close());GPU(q->Wait(t.second.Get(),run->done+1));
   ID3D12CommandList* list=l;q->ExecuteCommandLists(1,&list);
   GPU(q->Signal(t.second.Get(),run->done+2));run->done+=2;
@@ -74,7 +91,7 @@ int main(int argc,char** argv)try{
  if(actual!=target)return 7;
  c->OMSetRenderTargets(0,nullptr,nullptr);
  c->End(scope.Get());c->Flush();run->drain();
- if(times.sampleFrame!=frames||times.invalid)return 3;
+ if(times.slot[0].ready||times.slot[1].ready)return 3;
  dst.BindFlags=0;dst.Usage=D3D11_USAGE_STAGING;dst.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
  ComPtr<ID3D11Texture2D> read;GPU(a->CreateTexture2D(&dst,nullptr,&read));
  c->CopyResource(read.Get(),scene.Get());

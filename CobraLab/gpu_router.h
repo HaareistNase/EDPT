@@ -1,14 +1,13 @@
 #pragma once
 #include "gpu_runtime.h"
 #include <source_location>
+#include <chrono>
 #include "gpu_phase.h"
-#include "solar_probe.h"
 #include "../CobraLive/src/shader_probe.h"
 namespace feed {
 // One per immediate context. Bindings are sampled at transitions, not per vertex.
 struct Router {
  Runtime& r;
- SolarProbe solar;
  bool (*servicesFocus)() noexcept=nullptr;
  enum State { waiting,geometry,lit,overlay,rejected } state=waiting;
  using Tex=ComPtr<ID3D11Texture2D>;
@@ -160,9 +159,7 @@ struct Router {
   if(i==0&&!nativeHud){
    D3D11_TEXTURE2D_DESC src{};surfaces[3]->GetDesc(&src);
    if(src.Format!=DXGI_FORMAT_R11G11B10_FLOAT||!ready())return reject();
-   solar.compareHDR(r.c.Get(),surfaces[3].Get(),false);
    r.trace(surfaces[3].Get());
-   solar.compareHDR(r.c.Get(),surfaces[3].Get(),true);
   }
   if(i<5)post.levels[i]=target;
   post.last=target;++post.step;
@@ -189,11 +186,13 @@ struct Router {
    bool terrain=instances==1&&r.tri.lastVS==digest("fd6fc109e34e797143969d2b2d3ce076")&&
      r.tri.lastPS==digest("7931ab1a213233091bb0bded33ab4b50");
    r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),terrain);
-   if(uv)mappedTriangles+=vertices/3*instances;else r.tri.tally(vertices/3*instances);
    auto gs=variant(uv,vs.Get());
-   r.stream.track(r.c.Get(),gs.Get(),vertices,instances,first,start,baseVertex);
-   if(!r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv))reject();
-   else if(uv)r.tri.finish(r.c.Get(),r.isolated.Get(),r.stream.idSource.Get());
+
+   bool captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
+   if(!captured)reject();
+   else if(uv){
+    r.tri.finish(r.c.Get(),r.stream.idSource.Get());
+   }
   }else{
    if(lateTarget&&state==overlay)r.panels.captureLate(r.c.Get(),lateTarget.Get());
    if(lighting)light(vertices,instances,first);
@@ -231,9 +230,7 @@ struct Router {
        b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight)?7:15)){
      if(r.planet.diskDraw&&!r.planet.ready)
       r.planet.finish(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),true);
-     solar.compareHDR(r.c.Get(),surfaces[3].Get(),false);
      r.trace(surfaces[3].Get(),true);
-     solar.compareHDR(r.c.Get(),surfaces[3].Get(),true);
      nativeHud=panel=true;
      original();return;
     }
@@ -258,9 +255,7 @@ struct Router {
     r.c->CopyResource(r.panels.fallbackSky.Get(),surfaces[3].Get());
     r.planet.pending=true;
    }
-   bool measured=solar.begin(r.c.Get(),surfaces[3].Get(),vertices,instances,kind);
    original();
-   if(measured)solar.end(r.c.Get(),surfaces[3].Get());
    if(finishPlanet)r.planet.finish(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get());
    // Preserve the actual DSV for depth-tested draws and subsequent game draws.
    // Keep the original depth SRV, constants, viewport, geometry and instance offsets.

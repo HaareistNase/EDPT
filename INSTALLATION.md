@@ -1,21 +1,29 @@
-# EDPT v0.1 installieren und testen
+# EDPT v0.2 installieren und testen
 
-## Vorbereitung
+Erforderlich sind Windows x64, Elite Dangerous Odyssey und eine DXR-fähige GPU. Fenster oder randloses Fenster verwenden. Zum Vergleich mit 1,0× Spielauflösung starten und andere Upscaler deaktivieren.
 
-Du brauchst Windows x64, Elite Dangerous Odyssey und eine DXR-fähige GPU. Für DLSS Quality brauchst du zusätzlich eine kompatible NVIDIA RTX mit passendem Treiber. Verwende den Fenster- oder randlosen Fenstermodus und starte mit 1,0× Spielauflösung ohne weitere Upscaler. Die eigene DX12-Ausgabe ist für den Fenstermodus ausgelegt.
+## Installation
 
-1. Beende Elite und den Launcher. Lade **EDPT-0.1-win64.zip** aus dem [Release v0.1](https://github.com/HaareistNase/EDPT/releases/tag/v0.1) und entpacke das Archiv.
-2. Öffne den Ordner mit **EliteDangerous64.exe**. Bei Steam findest du ihn über Verwalten → Lokale Dateien durchsuchen → Products → elite-dangerous-odyssey-64.
-3. Sichere vorhandene dxgi.dll und nvngx_dlss.dll außerhalb des Spielordners. Das gilt auch für Path48 und andere Grafikmods. Vermische keine DXGI-Proxys.
-4. Kopiere **dxgi.dll** und **nvngx_dlss.dll** direkt neben EliteDangerous64.exe. Die Datei nvngx_dlssd.dll aus dem alten RR-Paket ersetzt die neue DLL nicht. Windows-Systemordner bleiben unverändert.
-5. Starte Elite. Drücke im Cockpit Strg+F6 für DX12. Prüfe den grünen Balken und schalte erst dann mit Strg+F7 DLSS Quality ein. Strg+F9 blendet den Balken aus oder wieder ein.
+[EDPT-0.2-win64.zip laden](https://github.com/HaareistNase/EDPT/releases/download/v0.2/EDPT-0.2-win64.zip) · [SHA-256](https://github.com/HaareistNase/EDPT/releases/download/v0.2/EDPT-0.2-win64.zip.sha256)
 
-## Kontrolle
+Elite und Launcher beenden. Im ZIP ist **dxgi.dll** die einzige Datei für das Spiel. Sichere eine vorhandene dxgi.dll außerhalb des Spielordners und kopiere die neue Datei direkt neben **EliteDangerous64.exe**.
 
-EDPT-DLSS.log im Spielordner protokolliert die letzte Aktivierung, die Ein- und Ausgabegröße sowie das Ausschalten. Bei 4K wurde im NGX-Test 2560 × 1440 gewählt. Bei Full HD war es 1280 × 720. Der erste Aufruf kann wegen der Initialisierung länger dauern. Bei fehlender Laufzeit oder einem gemeldeten NGX-Fehler bleibt die native Berechnung aktiv. Nach Behebung des Fehlers Elite neu starten.
+Beispiel für den vollständigen Zielpfad bei Steam
 
-edpe.log enthält die DX12-Diagnose. „post=11/11 verifiedBackbuffer=1“ bestätigt die geprüfte Ausgabe. „HDR compare“ meldet stichprobenartig Pixel, die bei der Übergabe auf null gefallen sind. Das kann auch bei korrekten Schatten vorkommen. „planet“ protokolliert Wechsel der erkannten Planetenebene.
+    D:\Games\Steam\steamapps\common\Elite Dangerous\Products\elite-dangerous-odyssey-64\dxgi.dll
 
-## Zurück zu Path48 oder zum Original
+Bei einer anderen Bibliothek Elite in Steam über **Verwalten → Lokale Dateien durchsuchen** öffnen und von dort nach `Products\elite-dangerous-odyssey-64` wechseln. Keine Windows-Systemdateien ersetzen.
 
-Zum direkten Vergleich Strg+F6 drücken. Für den vollständigen Rückbau Elite und Launcher beenden. Entferne nur die beiden Dateien aus diesem Paket und spiele deine zuvor gesicherten Dateien wieder ein. Für Path48 ist das die gesicherte Path48-dxgi.dll unter ihrem ursprünglichen Namen dxgi.dll.
+Im Cockpit mit **Strg+F6** von der Originalausgabe zu DX12 und wieder zurück wechseln. **Strg+F9** blendet den grünen Statusbalken ein oder aus. **Strg+F7** entfällt.
+
+## Update und Kontrolle
+
+- Das ZIP aus den Release-Assets verwenden. Das automatisch erzeugte Quellcodearchiv enthält keine gebaute DLL.
+- Bei v0.1 nur dxgi.dll ersetzen. EDPT benötigt weder nvngx_dlss.dll noch nvngx_dlssd.dll. Nur Dateien aus älteren EDPT-Paketen bei Bedarf separat sichern. Keine anderen Grafikmods überschreiben oder mit einem weiteren DXGI-Proxy mischen.
+- Die Prüfsumme des Downloads lässt sich im Downloadordner per PowerShell mit `Get-FileHash .\EDPT-0.2-win64.zip -Algorithm SHA256` mit der .sha256-Datei vergleichen.
+- Der grüne Balken oben links bestätigt ein geprüftes DX12-Bild. Alte edpe.log und EDPT-DLSS.log können noch vorhanden sein. Path52 schreibt dort keine laufenden Messwerte.
+- Für einen FPS-Vergleich dieselbe Szene mit gleicher Kamera, Auflösung und denselben Grafikeinstellungen verwenden. Nach jedem Wechsel kurz warten.
+
+## Rückbau
+
+Elite und Launcher beenden. Die EDPT-dxgi.dll aus dem oben genannten Odyssey-Ordner entfernen und gegebenenfalls die gesicherte ursprüngliche Datei unter ihrem alten Namen zurückkopieren. Für den Rückweg zu v0.1 auch die zugehörige gesicherte nvngx_dlss.dll wiederherstellen.
