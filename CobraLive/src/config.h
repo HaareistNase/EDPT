@@ -17,7 +17,6 @@
 #include "profiler.h"
 #include "atomic_file.h"
 #include "d3d11_flip_model.h"
-#include "renderdoc_support.h"
 
 namespace edpe {
 
@@ -337,9 +336,6 @@ public:
         // RenderDoc via ENABLE_VULKAN_RENDERDOC_CAPTURE=1 + DXVK_DEBUG=markers) attach without
         // loading Windows renderdoc.dll into the process.
         renderDocForceAnnotations = GetPrivateProfileIntW(L"RenderDoc", L"ForceAnnotations", 0, path.c_str()) != 0;
-        RenderDocBridge::instance().setAnnotationsEnabled(renderDocAnnotations);
-        RenderDocBridge::instance().setForceAnnotations(renderDocForceAnnotations);
-        RenderDocBridge::instance().setForceAnnotations(renderDocForceAnnotations);
 
         wrapDirectInputMouse = GetPrivateProfileIntW(L"Input", L"WrapDirectInputMouse", 1, path.c_str()) != 0;
         // Default SysKeyboard proxy off under Proton/Wine on Linux so remapped/virtual keys work reliably.
@@ -638,7 +634,6 @@ public:
     bool saveTo(const std::wstring& path) {
         if (path.empty()) return false;
         Profiler::instance().setEnabled(enableProfiler);
-        RenderDocBridge::instance().setAnnotationsEnabled(renderDocAnnotations);
         return writeFileAtomic(path, serializeIni());
     }
 

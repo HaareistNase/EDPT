@@ -8,12 +8,6 @@ namespace feed {bool batchWritesTracked(ID3D11DeviceContext*) noexcept;}
 #endif
 #endif
 #include "context_census.h"
-#include "edpt_census.h"
-#include "../PreRaster/recorder.h"
-#include "edpt_geometry.h"
-#include "edpt_geometry_v31.h"
-#include "edpt_live_camera_v74.h"
-#include "cobra_input.h"
 #include "crash_logger.h"
 #include "camera_delta.h"
 #include "camera_trace.h"
@@ -26,9 +20,6 @@ namespace feed {bool batchWritesTracked(ID3D11DeviceContext*) noexcept;}
 namespace feed {
 bool dockedActive() noexcept { return edpe::cobra_camera::MapFocusPoller::getStationStatusSnapshot().docked; }
 bool sideActive() noexcept { return edpe::cobra_camera::MapFocusPoller::sideFocused(); }
-UINT effectFlags() noexcept {
-    return edpe::cobra_camera::MapFocusPoller::getStationStatusSnapshot().flags;
-}
 bool navigationMapActive() noexcept { return edpe::cobra_camera::MapFocusPoller::navigationMapFocused(); }
 bool stationServicesActive() noexcept {
     return edpe::cobra_camera::MapFocusPoller::stationServicesFocused();
@@ -56,14 +47,11 @@ bool stationServicesActive() noexcept {
 #include "cb_map_bounce.h"
 #include "ui_layer.h"
 #include "ui.h"
-#include "jitter_logger.h"
 #include "jitter_debug_pass.h"
 #include "motion_class_debug_pass.h"
 #include "hud_debug_pass.h"
 #include "linear_blit_pass.h"
-#include "jitter_view_recorder.h"
 #include "profiler.h"
-#include "renderdoc_support.h"
 #include "sampler_bias_manager.h"
 #include "d3d11_proxy.h"
 #include "vtable_hook.h"
@@ -1355,7 +1343,7 @@ inline void commitMainCamera(unsigned long long rendered_frame, bool& out_scene_
     s_last_committed_scene_cut = out_scene_cut;
 
     const auto& traceCfg = edpe::Config::instance();
-    if (traceCfg.cameraTraceEnabled && !s_cam_trace.finished) {
+    if (false && !s_cam_trace.finished) {
         if (s_frame_cam_trace.frame != rendered_frame) {
             s_frame_cam_trace.resetForFrame(rendered_frame);
         }
@@ -2057,17 +2045,6 @@ std::atomic<unsigned> draw_instanced_calls{0};
 std::atomic<unsigned> draw_instanced_scene_calls{0};
 std::atomic<bool> first_scene_draw_seen{false};
 std::atomic<ID3D11Buffer*> first_scene_draw_buffer{nullptr}; // Identity only.
-std::array<unsigned char, 65536> first_scene_shader_bytecode{}; // One-shot diagnostic.
-std::atomic<UINT> first_scene_shader_bytes{0};
-struct SceneShaderSample {
-    Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;
-    unsigned draws = 0;
-};
-std::mutex scene_shader_mutex;
-std::array<SceneShaderSample, 64> scene_shaders{}; // Bounded one-shot diagnostic.
-size_t scene_shader_count = 0;
-unsigned scene_shader_overflow_draws = 0;
-std::atomic<bool> scene_shader_probe_active{false};
 std::atomic<bool> draw_hook_active{false};
 std::atomic<bool> draw_indexed_instanced_hook_active{false};
 std::atomic<bool> draw_instanced_hook_active{false};
@@ -2901,28 +2878,6 @@ bool isConfirmedShipCockpitHudPair(std::uint64_t vs_hash, std::uint64_t ps_hash)
            (vs_hash == 0x320587120A79EEC0ull && ps_hash == 0x5BEB7F1695E118C3ull);   // Cockpit HUD panel overlay (stencil == 0x04)
 }
 
-static void composeBeforeShipHud97(ID3D11DeviceContext* context) noexcept {
- auto& compositor=edpt_compositor74::state;
- if(!compositor.armed||context!=compositor.ctx.Get())return;
- try {
-  Microsoft::WRL::ComPtr<ID3D11VertexShader> vertex;
-  context->VSGetShader(&vertex,nullptr,nullptr);
-  UINT64 vs=0,ps=0;UINT size=sizeof(vs);
-  if(!vertex||FAILED(vertex->GetPrivateData(kEdpeShaderHashGuid,&size,&vs))||!vs)return;
-  // Orbit paths and supercruise bars alone do not prove a cockpit HUD.
-  if(vs==0xC7FA0C0F5DD49180ull||vs==0x922068CF3AB866A7ull||vs==0xA47A3315FFF5E2E4ull)return;
-  if(!isConfirmedShipCockpitHudPair(vs,0)&&vs!=0x2CECEC3065EF0D4Aull&&vs!=0x0465548F9DE478A3ull&&
-     vs!=0xF8D8A92E96419901ull&&vs!=0x1989B75BF034ECC3ull&&vs!=0x27CC03C6B975C020ull&&vs!=0x320587120A79EEC0ull)return;
-  Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
-  context->PSGetShader(&pixel,nullptr,nullptr);
-  size=sizeof(ps);
-  if(!pixel||FAILED(pixel->GetPrivateData(kEdpeShaderHashGuid,&size,&ps)))return;
-  if(ps&&isConfirmedShipCockpitHudPair(vs,ps)){
-   edpt_live_camera::resolve102();
-   compositor.beforeHud(context,vs,ps);
-  }
- } catch(...){compositor.armed=false;}
-}
 
 bool isPrimaryCockpitHudShaderPair(std::uint64_t vs_hash, std::uint64_t ps_hash) {
     // Primary cockpit / HUD / HDR UI shader families whose execution confirms an
@@ -4931,7 +4886,6 @@ ID3D11ShaderResourceView* buildHudMergedHdrScratchForBloom(
     }
 
     {
-        edpe::ScopedRenderDocEvent rdocEvent(context, L"EDPE: HudBloom");
         s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::HudBloom);
         context->CopyResource(s_hud_merged_hdr_texture.Get(), hdrTex.Get());
         mergeHudIntoHdrTarget(context, s_hud_merged_hdr_rtv.Get(), targetW, targetH, srcSrvToUse);
@@ -7166,135 +7120,8 @@ void observeFirstSceneDraw(ID3D11DeviceContext* context) {
         first_scene_draw_buffer.store(buffer, std::memory_order_relaxed);
         if (buffer) buffer->Release();
     }
-    if (!first && !scene_shader_probe_active.load(std::memory_order_acquire)) return;
-    ID3D11VertexShader* shader = nullptr;
-    context->VSGetShader(&shader, nullptr, nullptr);
-    if (!shader) return;
-    if (first) {
-        UINT bytes = static_cast<UINT>(first_scene_shader_bytecode.size());
-        if (SUCCEEDED(shader->GetPrivateData(kEdpeVertexBytecodeGuid, &bytes,
-                first_scene_shader_bytecode.data()))) {
-            first_scene_shader_bytes.store(bytes, std::memory_order_release);
-            scene_shader_probe_active.store(true, std::memory_order_release);
-        }
-    }
-    if (scene_shader_probe_active.load(std::memory_order_acquire)) {
-        std::lock_guard lock(scene_shader_mutex);
-        for (size_t i = 0; i < scene_shader_count; ++i) {
-            if (scene_shaders[i].shader.Get() == shader) {
-                ++scene_shaders[i].draws;
-                shader->Release();
-                return;
-            }
-        }
-        if (scene_shader_count < scene_shaders.size()) {
-            auto& sample = scene_shaders[scene_shader_count++];
-            sample.shader.Attach(shader); // VSGetShader transferred one reference.
-            sample.draws = 1;
-            // Exact one-run diagnostic signature from the captured CB0 shader.
-            UINT bytes = 0;
-            shader->GetPrivateData(kEdpeVertexBytecodeGuid, &bytes, nullptr);
-            if (bytes == 4884) {
-                std::array<unsigned char, 4884> bytecode{};
-                if (SUCCEEDED(shader->GetPrivateData(kEdpeVertexBytecodeGuid,
-                        &bytes, bytecode.data()))) {
-                    unsigned long long hash = 14695981039346656037ull;
-                    for (unsigned char value : bytecode)
-                        hash = (hash ^ value) * 1099511628211ull;
-                    if (hash == 0x22D371BE9A186044ull) {
-                        ID3D11Buffer* buffer = nullptr;
-                        context->VSGetConstantBuffers(0, 1, &buffer);
-                        if (buffer) {
-                            D3D11_BUFFER_DESC desc{};
-                            buffer->GetDesc(&desc);
-                            wchar_t message[160];
-                            swprintf_s(message,
-                                L"EDPE: alternate VS CB0 buffer=%p bytes=%u usage=%u bind=0x%X",
-                                buffer, desc.ByteWidth, static_cast<unsigned>(desc.Usage),
-                                desc.BindFlags);
-                            EdpeLog(message);
-                            if (desc.ByteWidth >= 128 &&
-                                (desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER))
-                                queueConstantBufferSample(context, buffer, desc,
-                                    kAlternateProjectionSample);
-                            buffer->Release();
-                        }
-                    }
-                }
-            }
-            return;
-        }
-        ++scene_shader_overflow_draws;
-    }
-    shader->Release();
 }
 
-void dumpFirstSceneShader() {
-    const UINT bytes = first_scene_shader_bytes.load(std::memory_order_acquire);
-    if (!bytes) return;
-    wchar_t path[MAX_PATH];
-    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    if (!length || length >= MAX_PATH) return;
-    wchar_t* name = wcsrchr(path, L'\\');
-    if (!name) return;
-    const size_t prefix = name + 1 - path;
-    if (swprintf_s(name + 1, MAX_PATH - prefix, L"edpe-vs-bind%u.dxbc",
-            vs_probe_bind_ordinal.load(std::memory_order_relaxed)) <= 0) return;
-    const HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    DWORD written = 0;
-    const BOOL saved = WriteFile(file, first_scene_shader_bytecode.data(),
-        bytes, &written, nullptr);
-    CloseHandle(file);
-    wchar_t message[160];
-    swprintf_s(message, L"EDPE: first scene shader dump bind=%u bytes=%u saved=%u",
-        vs_probe_bind_ordinal.load(std::memory_order_relaxed),
-        bytes, saved && written == bytes);
-    EdpeLog(message);
-}
-
-void dumpSceneShaders() {
-    if (!scene_shader_probe_active.exchange(false, std::memory_order_acq_rel)) return;
-    std::lock_guard lock(scene_shader_mutex);
-    wchar_t path[MAX_PATH];
-    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    wchar_t* name = length && length < MAX_PATH ? wcsrchr(path, L'\\') : nullptr;
-    const size_t prefix = name ? name + 1 - path : 0;
-    std::array<unsigned char, 65536> bytecode{};
-    for (size_t i = 0; i < scene_shader_count; ++i) {
-        auto& sample = scene_shaders[i];
-        UINT bytes = static_cast<UINT>(bytecode.size());
-        bool saved = false;
-        if (name && SUCCEEDED(sample.shader->GetPrivateData(kEdpeVertexBytecodeGuid,
-                &bytes, bytecode.data())) &&
-            swprintf_s(name + 1, MAX_PATH - prefix, L"edpe-vs-bind%u-%zu.dxbc",
-                vs_probe_bind_ordinal.load(std::memory_order_relaxed), i) > 0) {
-            const HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ,
-                nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (file != INVALID_HANDLE_VALUE) {
-                DWORD written = 0;
-                saved = WriteFile(file, bytecode.data(), bytes, &written, nullptr) &&
-                    written == bytes;
-                CloseHandle(file);
-            }
-        }
-        wchar_t message[160];
-        swprintf_s(message, L"EDPE: scene shader bind=%u index=%zu draws=%u bytes=%u saved=%u",
-            vs_probe_bind_ordinal.load(std::memory_order_relaxed), i,
-            sample.draws, bytes, saved);
-        EdpeLog(message);
-        sample.shader.Reset();
-        sample.draws = 0;
-    }
-    wchar_t message[160];
-    swprintf_s(message, L"EDPE: scene shader census bind=%u unique=%zu overflowDraws=%u",
-        vs_probe_bind_ordinal.load(std::memory_order_relaxed), scene_shader_count,
-        scene_shader_overflow_draws);
-    EdpeLog(message);
-    scene_shader_count = 0;
-    scene_shader_overflow_draws = 0;
-}
 
 void STDMETHODCALLTYPE observedVSSetConstantBuffers(ID3D11DeviceContext* context,
     UINT start, UINT count, ID3D11Buffer* const* buffers) {
@@ -7687,72 +7514,13 @@ static inline StationOptDrawAction evaluateStationOptDrawGate(
 static bool hasFlareArtSheetsBound(ID3D11DeviceContext*);
 static bool isAdditiveBlendBound(ID3D11DeviceContext*);
 static bool isSceneLinearDepthSrv(ID3D11ShaderResourceView*);
-template<class F> static bool flare200(ID3D11DeviceContext* c,UINT vertices,UINT instances,F issue){
- auto& s=edpt_compositor74::state;
- if(!s.active || c!=s.ctx.Get() || !instances || vertices<3 || !s.resident194())return false;
- auto v=getFastBoundVsHash(c),p=getFastBoundPsHash(c);
- // Dedicated glare shaders also occur in batched draws. Never discard a
- // shared atlas shader based only on its pixel hash.
- const bool dedicated209=edpe::isKnownFlareVsHash(v) ||
-    (p!=0x912477AEF6958379ull && edpe::isKnownFlarePsHash(p));
- if(dedicated209 && s.filter209){++s.culled209;return true;}
- // Detect additive sprite passes by their bound textures and depth input.
- if(edpe::isFlareDrawShape(vertices,instances) && isAdditiveBlendBound(c)){
-  ++s.sprites210;
-  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth210;
-  c->VSGetShaderResources(0,1,depth210.GetAddressOf());
-  const bool atlas210=hasFlareArtSheetsBound(c);
-  const bool depthSprite210=isSceneLinearDepthSrv(depth210.Get());
-  if(atlas210)++s.atlas210;
-  if(depthSprite210)++s.depth210;
-  if(s.filter209 && (atlas210 || (depthSprite210 && getFastBoundVsReadsDepthT0(c)))){
-   ++s.culled209;return true;
-  }
- }
- if(vertices>12)return false;
- const bool known=edpe::isKnownFlareVsHash(v) || (edpe::isKnownFlarePsHash(p) && p!=0x912477AEF6958379ull);
- if(!known && p!=0x912477AEF6958379ull && !getFastBoundVsReadsDepthT0(c))return false;
- if(!isAdditiveBlendBound(c) || (!known && !hasFlareArtSheetsBound(c)))return false;
- ++s.candidates200;
- if(s.noFlares195){++s.hidden195;return true;}
- if(!s.emitted){++s.early200;return false;}
- using Microsoft::WRL::ComPtr;
- ComPtr<ID3D11RenderTargetView> rt;
- ComPtr<ID3D11DepthStencilView> z;
- ComPtr<ID3D11DepthStencilState> prev;
- UINT ref=0;c->OMGetDepthStencilState(&prev,&ref);
- ID3D11RenderTargetView* bound[8]={};
- c->OMGetRenderTargets(8,bound,&z);rt.Attach(bound[0]);
- bool multi=false;
- for(int i=1;i<8;i++)if(bound[i]){multi=true;bound[i]->Release();}
- D3D11_DEPTH_STENCIL_DESC ds{};if(prev)prev->GetDesc(&ds);
- ++s.skipped200;
- if(!rt || multi || (z && (!prev || ds.StencilEnable || (ds.DepthEnable && (ds.DepthFunc!=D3D11_COMPARISON_ALWAYS || ds.DepthWriteMask)))))return false;
- D3D11_RENDER_TARGET_VIEW_DESC view{};rt->GetDesc(&view);
- if(view.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice)return false;
- ComPtr<ID3D11Resource> res;rt->GetResource(&res);
- ComPtr<ID3D11Texture2D> tex;if(FAILED(res.As(&tex)))return false;
- D3D11_TEXTURE2D_DESC t{};tex->GetDesc(&t);
- if(t.Width!=3840 || t.Height!=2160 || t.SampleDesc.Count!=1 || !s.prepare200())return false;
- auto raw=rt.Get();
- c->OMSetRenderTargets(1,&raw,s.stencil200.Get());c->OMSetDepthStencilState(s.test200.Get(),0);
- issue();
- c->OMSetRenderTargets(1,&raw,z.Get());c->OMSetDepthStencilState(prev.Get(),ref);
- --s.skipped200;++s.masked200;return true;
-}
 void STDMETHODCALLTYPE observedDrawIndexed(ID3D11DeviceContext* context, UINT count,
     UINT start, INT base) {
-    if(cobra_input::active) cobra_input::active->unhandled(cobra_input::Kind::indexed);
     const auto forward = resolveOriginalDrawIndexed(context);
 #ifdef COBRA_FEED_OFFLINE
     if(forward&&feed::Events::submit(context,count,1,0,[&]{forward(context,count,start,base);},start,base))return;
 #endif
     const bool immediate = isObservedImmediateContext(context);
-    if(immediate && forward && edpt_census::active.load(std::memory_order_relaxed))edpt_census::draw(context,count,1,start,base,0,'I');
-    if(immediate && context==edpt_compositor74::state.ctx.Get() && edpt_compositor74::state.surface.tracking)
-        edpt_compositor74::state.surface.lamp(context,getFastBoundPsHash(context));
-    if(immediate && forward)composeBeforeShipHud97(context);
-    if(immediate && forward && flare200(context,count,1,[&](){forward(context,count,start,base);}))return;
     if (immediate) {
         observeLoadingHologramDraw(context, count, 1u);
     }
@@ -7828,17 +7596,11 @@ void STDMETHODCALLTYPE observedDrawIndexed(ID3D11DeviceContext* context, UINT co
 }
 
 void STDMETHODCALLTYPE observedDraw(ID3D11DeviceContext* context, UINT count, UINT start) {
-    if(cobra_input::active) cobra_input::active->unhandled(cobra_input::Kind::draw);
     const auto forward = resolveOriginalDraw(context);
 #ifdef COBRA_FEED_OFFLINE
     if(forward&&feed::Events::submit(context,count,1,0,[&]{forward(context,count,start);},start,0))return;
 #endif
     const bool immediate = isObservedImmediateContext(context);
-    if(immediate && forward && edpt_census::active.load(std::memory_order_relaxed))edpt_census::draw(context,count,1,start,0,0,'D');
-    if(immediate && context==edpt_compositor74::state.ctx.Get() && edpt_compositor74::state.surface.tracking)
-        edpt_compositor74::state.surface.lamp(context,getFastBoundPsHash(context));
-    if(immediate && forward)composeBeforeShipHud97(context);
-    if(immediate && forward && flare200(context,count,1,[&](){forward(context,count,start);}))return;
     if (!immediate || !isHudDrawInterceptWindowActive()) {
         if (forward) {
             const auto stAct = evaluateStationOptDrawGate(context, immediate, false);
@@ -8016,33 +7778,6 @@ void STDMETHODCALLTYPE observedDrawIndexedInstanced(ID3D11DeviceContext* context
     if(forward&&feed::Events::submit(context,index_count,instance_count,start_instance,[&]{forward(context,index_count,instance_count,start_index,base_vertex,start_instance);},start_index,base_vertex))return;
 #endif
     const bool immediate = isObservedImmediateContext(context);
-    if(immediate && forward && edpt_census::active.load(std::memory_order_relaxed))edpt_census::draw(context,index_count,instance_count,start_index,base_vertex,start_instance,'X');
-    if(immediate && forward && cobra_input::active){
-        Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
-        context->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
-        uint64_t hash=0;UINT bytes=sizeof(hash);
-        if(!vs || FAILED(vs->GetPrivateData(kEdpeShaderHashGuid,&bytes,&hash)) || bytes!=sizeof(hash))hash=0;
-        cobra_input::active->observe(context,hash,getFastBoundPsHash(context),
-                index_count,instance_count,start_index,base_vertex,start_instance);
-    }
-
-    if(immediate && context==edpt_compositor74::state.ctx.Get() && edpt_compositor74::state.surface.tracking)
-        {
-        auto& surface166=edpt_compositor74::state.surface;
-        auto ps166=getFastBoundPsHash(context);
-        surface166.capture166(context,ps166,instance_count,start_instance);
-        surface166.lamp(context,ps166);
-    }
-    if(immediate && forward)composeBeforeShipHud97(context);
-    if(immediate && forward && flare200(context,index_count,instance_count,[&](){forward(context,index_count,instance_count,start_index,base_vertex,start_instance);}))return;
-    if (immediate && forward && edpt_geometry::armed.load(std::memory_order_relaxed))
-        edpt_geometry::draw(context, index_count, instance_count, start_index, base_vertex, start_instance);
-    if (immediate && forward)
-        edpt_live_camera::identity_draw(context, index_count, instance_count, start_index, base_vertex, start_instance);
-    if (immediate && forward) edpt_live_camera::draw(context);
-    if(immediate&&forward&&edpt_live_camera::suppress100(context,index_count,instance_count,start_index,base_vertex))return;
-    if (immediate && forward && edpt_v31::armed.load(std::memory_order_relaxed))
-        edpt_v31::draw(context, index_count, instance_count, start_index, base_vertex, start_instance);
     if (immediate) {
         observeLoadingHologramDraw(context, index_count, instance_count);
     }
@@ -8301,32 +8036,11 @@ static bool isAdditiveBlendBound(ID3D11DeviceContext* context) {
 
 void STDMETHODCALLTYPE observedDrawInstanced(ID3D11DeviceContext* context,
     UINT vertex_count, UINT instance_count, UINT start_vertex, UINT start_instance) {
-    if(cobra_input::active) cobra_input::active->unhandled(cobra_input::Kind::instanced);
     const auto forward = resolveOriginalDrawInstanced(context);
 #ifdef COBRA_FEED_OFFLINE
     if(forward&&feed::Events::submit(context,vertex_count,instance_count,start_instance,[&]{forward(context,vertex_count,instance_count,start_vertex,start_instance);},start_vertex,0))return;
 #endif
     const bool immediate = isObservedImmediateContext(context);
-    if(immediate && forward && edpt_census::active.load(std::memory_order_relaxed))edpt_census::draw(context,vertex_count,instance_count,start_vertex,0,start_instance,'N');
-    if(immediate && context==edpt_compositor74::state.ctx.Get() && edpt_compositor74::state.surface.tracking)
-        {
-        auto& surface166=edpt_compositor74::state.surface;
-        auto ps166=getFastBoundPsHash(context);
-        surface166.capture166(context,ps166,instance_count,start_instance);
-        surface166.lamp(context,ps166);
-    }
-    if(immediate && forward)composeBeforeShipHud97(context);
-    if(immediate && forward && flare200(context,vertex_count,instance_count,[&](){forward(context,vertex_count,instance_count,start_vertex,start_instance);}))return;
-    // Opt-in comparison only. Avoid the shared flare atlas pixel shader
-    // because it also appears on non-flare draws.
-    auto& dxr195 = edpt_compositor74::state;
-    if (immediate && forward && dxr195.active && dxr195.noFlares195 &&
-        dxr195.resident194() && context == dxr195.ctx.Get() &&
-        edpe::isFlareDrawShape(vertex_count, instance_count) &&
-        edpe::isKnownFlareVsHash(getFastBoundVsHash(context))) {
-        if (++dxr195.hidden195 == 1) edpt_compositor74::log("V195 first native flare suppressed");
-        return;
-    }
     if (immediate && tryBlockBuiltinAntiAliasingDraw(context, vertex_count, instance_count)) {
         return;
     }
@@ -9461,8 +9175,6 @@ HRESULT STDMETHODCALLTYPE observedMap(ID3D11DeviceContext* context, ID3D11Resour
 #endif
     const HRESULT result = forward ? forward(
         context, resource, subresource, type, flags, mapped) : E_FAIL;
-    edpt_live_camera::MapExit edptMapExit{context, resource, subresource, type, mapped,
-        (!s_in_edpe_present.load(std::memory_order_acquire) && isObservedImmediateContext(context)) ? result : E_FAIL};
     if (FAILED(result) || !resource ||
         s_in_edpe_present.load(std::memory_order_acquire) ||
         !map_hook_active.load(std::memory_order_acquire) ||
@@ -9636,7 +9348,6 @@ void STDMETHODCALLTYPE observedUnmap(ID3D11DeviceContext* context, ID3D11Resourc
 #ifdef COBRA_FEED_OFFLINE
     feed::Events::beforeWrite(context,resource);
 #endif
-    edpt_live_camera::cpu_unmap(context, resource, subresource);
     const auto unmap_frame = last_present_frame.load(std::memory_order_relaxed);
     auto forwardUnmap = [&]() {
         uint64_t stationLeaseToken = 0;
@@ -10375,7 +10086,7 @@ void STDMETHODCALLTYPE observedUnmap(ID3D11DeviceContext* context, ID3D11Resourc
                     const size_t curSubpassCnt = s_scene_subpasses.countForFrame(cur_frame);
                     const float curVpW = words[cbLayout.vpWidthWord];
                     const float curVpH = words[cbLayout.vpHeightWord];
-                    const bool camTraceActive = edpe::Config::instance().cameraTraceEnabled && !s_cam_trace.finished;
+                    const bool camTraceActive = false && !s_cam_trace.finished;
                     if (camTraceActive) {
                         s_frame_cam_trace.recordCandidate(cur_frame);
                     }
@@ -11247,8 +10958,6 @@ void STDMETHODCALLTYPE observedUpdateSubresource(ID3D11DeviceContext* context,
 #ifdef COBRA_FEED_OFFLINE
     feed::Events::beforeWrite(context,pDstResource);
 #endif
-    if (!s_in_edpe_present.load(std::memory_order_acquire) && isObservedImmediateContext(context))
-        edpt_live_camera::cpu_update(context, pDstResource, DstSubresource, pDstBox, pSrcData);
     if (!s_in_edpe_present.load(std::memory_order_acquire) &&
         update_subresource_hook_active.load(std::memory_order_acquire) &&
         DstSubresource == 0 && !pDstBox && pDstResource && pSrcData &&
@@ -11368,8 +11077,6 @@ void endDrawProbe() {
         first_scene_draw_seen.load(std::memory_order_relaxed),
         vs_probe_bind_ordinal.load(std::memory_order_relaxed));
     EdpeLog(message);
-    dumpFirstSceneShader();
-    dumpSceneShaders();
     auto* map_target = scene_map_target.exchange(nullptr, std::memory_order_acq_rel);
     scene_mapped_data.store(nullptr, std::memory_order_release);
     const bool map_restored = map_hook_active.load(std::memory_order_acquire);
@@ -11410,14 +11117,6 @@ void beginDrawProbe() {
     draw_instanced_scene_calls.store(0, std::memory_order_relaxed);
     first_scene_draw_seen.store(false, std::memory_order_relaxed);
     first_scene_draw_buffer.store(nullptr, std::memory_order_relaxed);
-    first_scene_shader_bytes.store(0, std::memory_order_relaxed);
-    scene_shader_probe_active.store(false, std::memory_order_release);
-    {
-        std::lock_guard lock(scene_shader_mutex);
-        for (auto& sample : scene_shaders) sample.shader.Reset();
-        scene_shader_count = 0;
-        scene_shader_overflow_draws = 0;
-    }
     scene_maps.store(0, std::memory_order_relaxed);
     scene_unmaps.store(0, std::memory_order_relaxed);
     scene_maps_after_draw.store(0, std::memory_order_relaxed);
@@ -12118,7 +11817,6 @@ static void captureEmissiveRtv3ForReactive(ID3D11DeviceContext* context, unsigne
             s_emissive_rtv3_srv.Reset();
             return;
         }
-        edpe::SetD3D11DebugName(s_emissive_rtv3_tex.Get(), "EDPE_EmissiveRTV3");
         s_emissive_rtv3_width = td.Width;
         s_emissive_rtv3_height = td.Height;
     }
@@ -13597,7 +13295,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
             inDesc.Usage = D3D11_USAGE_DEFAULT;
             inDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
             if (FAILED(device->CreateTexture2D(&inDesc, nullptr, &s_dlaa_input))) return;
-            edpe::SetD3D11DebugName(s_dlaa_input.Get(), "EDPE_ColorInput");
             device->CreateShaderResourceView(s_dlaa_input.Get(), nullptr, &s_dlaa_input_srv);
             s_camera_reset = true;
             wchar_t msg[160];
@@ -13614,7 +13311,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
             return;
         }
         {
-            edpe::ScopedRenderDocEvent rdocEvent(context, L"EDPE: ColorPrep");
             s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::ColorPrep);
             if (isSubNative) {
                 edpe::copyWithSubNativeEdgeClamp(
@@ -13654,7 +13350,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
 
         if (!motion_depth) {
             if (FAILED(device->CreateTexture2D(&copyDesc, nullptr, &motion_depth))) return;
-            edpe::SetD3D11DebugName(motion_depth.Get(), "EDPE_MotionDepth");
             if (FAILED(device->CreateShaderResourceView(motion_depth.Get(), &srvDesc, &motion_depth_view))) return;
         }
         if (!s_motion_prev_depth) {
@@ -13664,7 +13359,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                 s_motion_prev_depth_view.Reset();
                 s_has_motion_prev_depth = false;
             } else {
-                edpe::SetD3D11DebugName(s_motion_prev_depth.Get(), "EDPE_MotionPrevDepth");
             }
         }
         s_has_motion_prev_depth = false;
@@ -13839,7 +13533,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                 return;
             }
             {
-                edpe::ScopedRenderDocEvent rdocEvent(context, L"EDPE: DepthCopy");
                 s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::DepthCopy);
                 context->CopyResource(motion_depth.Get(), scene_depth_source.Get());
                 s_gpu_pass_timer.endZone(context, edpe::GpuProfileZone::DepthCopy);
@@ -13864,7 +13557,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
 
         bool motionOk = true;
         {
-            edpe::ScopedRenderDocEvent rdocEvent(context, L"EDPE: MotionPass");
             s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::MotionPass);
             if (s_zero_motion_vectors.load(std::memory_order_relaxed)) {
                 motion_pass->clear(context);
@@ -14078,7 +13770,7 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
         if (!motionOk || !motion_pass->output()) return;
 
         const auto& mvTraceCfg = edpe::Config::instance();
-        if (mvTraceCfg.cameraTraceEnabled &&
+        if (false &&
             mvTraceCfg.cameraTraceMvReadback &&
             s_cam_trace.armed &&
             !s_cam_trace.flushed &&
@@ -14241,7 +13933,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                 }
             }
             if (s_residual_flow_pass && s_residual_flow_pass->isInitialized()) {
-                edpe::ScopedRenderDocEvent rdocRFlow(context, L"EDPE: ResidualFlowPass");
                 s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::ResidualFlow);
                 const bool rflowReset = eval_reset || s_residual_flow_reset_pending.exchange(false, std::memory_order_acq_rel);
                 ID3D11ShaderResourceView* depthForFlow =
@@ -14335,7 +14026,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
     Microsoft::WRL::ComPtr<ID3D11Texture2D> fgMotionTex = motionTexture;
     bool fgMotionDilated = false;
     if (wantFgDilate && motion_pass && useCanonicalDepth && activeDepthSrv && activeMotionView) {
-        edpe::ScopedRenderDocEvent rdocDilate(context, L"EDPE: FgDilateMvec");
         if (motion_pass->dilateMotionForFg(
                 activeDepthSrv.Get(), activeMotionView.Get(),
                 depthDesc.Width, depthDesc.Height,
@@ -14445,7 +14135,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                     s_dlss_output_texture.Reset();
                     s_dlss_output_srv.Reset();
                 } else {
-                    edpe::SetD3D11DebugName(s_dlss_output_texture.Get(), "EDPE_UpscalerOutput");
                 }
             }
         }
@@ -14491,7 +14180,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                 if (SUCCEEDED(hrComp) &&
                     SUCCEEDED(device->CreateShaderResourceView(s_recon_composite_tex.Get(), nullptr, &s_recon_composite_srv)) &&
                     SUCCEEDED(device->CreateRenderTargetView(s_recon_composite_tex.Get(), nullptr, &s_recon_composite_rtv))) {
-                    edpe::SetD3D11DebugName(s_recon_composite_tex.Get(), "EDPE_ReconComposite");
                     if (td.BindFlags & D3D11_BIND_UNORDERED_ACCESS) {
                         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
                         uavDesc.Format = bbFormat;
@@ -14546,7 +14234,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                 td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
                 td.CPUAccessFlags = td.MiscFlags = 0;
                 if (SUCCEEDED(device->CreateTexture2D(&td, nullptr, &s_comp_final_tex))) {
-                    edpe::SetD3D11DebugName(s_comp_final_tex.Get(), "EDPE_CompositeFinal");
                     device->CreateRenderTargetView(s_comp_final_tex.Get(), nullptr, &s_comp_final_rtv);
                     D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
                     uavDesc.Format = bbFormat;
@@ -14623,7 +14310,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                     static_cast<int>(activeBackend));
                 EdpeLog(evalMsg);
             }
-            edpe::ScopedRenderDocEvent rdocEvent(context, L"EDPE: UpscaleEval");
             s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::UpscaleEval);
             upscalerEvalOk = upscaler.evaluate(
                 context, evalInputs, nullptr, useTaaZeroCopy ? nullptr : evalDestination, true);
@@ -14709,7 +14395,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                  (hudWasDiverted || visorWasDiverted || colorSource != backbuffer));
             s_diag_composite_path = canCompositeUi ? 1 : 2;
             {
-                edpe::ScopedRenderDocEvent rdocUiEvent(context, L"EDPE: UiComposite");
                 s_gpu_pass_timer.beginZone(context, device.Get(), edpe::GpuProfileZone::UiComposite);
             const bool bloomDither = s_bloom_dither.load(std::memory_order_relaxed);
             const uint32_t ditherFrame = static_cast<uint32_t>(rendered & 63ull);
@@ -14891,9 +14576,7 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
                         }
                         wchar_t beforeName[48];
                         swprintf_s(beforeName, L"Before-%ls", activeName);
-                        UiQueueComparisonItem(context, beforeName, beforeTex, &captureTime, 0);
                     }
-                    UiQueueComparisonItem(context, activeName, backbuffer, &captureTime, cmpBackendId(activeBackend));
                     const bool lastBackend = (s_cmp_seq.idx + 1 >= s_cmp_seq.list.size());
                     s_cmp_seq.waitUntil = std::chrono::steady_clock::now() +
                         (lastBackend ? std::chrono::seconds(0) : kCmpWaitBetween);
@@ -15027,39 +14710,6 @@ void tryTemporalUpscale(ID3D11DeviceContext* context, unsigned long long rendere
         }
     }
 
-    // Push frame jitter diagnostics and log entry to asynchronous JitterLogger (only when DEV=1 and enabled)
-    const bool pairValidNow = s_phase_audit_last_valid.load(std::memory_order_relaxed);
-    const bool pairOkNow = s_phase_audit_last_ok.load(std::memory_order_relaxed);
-    const float pairErrNow = s_phase_audit_last_err_ndc.load(std::memory_order_relaxed);
-    if (edpe::JitterLogger::instance().shouldSampleFrame(rendered, scene_cut || s_camera_reset || (pairValidNow && !pairOkNow))) {
-        const unsigned phases = s_active_jitter_phases.load(std::memory_order_relaxed);
-        const unsigned long long scene_seq = jitter_frame_index.load(std::memory_order_relaxed);
-
-        edpe::JitterFrameLog jlog{};
-        jlog.frame = rendered;
-        jlog.timeMs = getJitterLogTimeMs();
-        jlog.deltaMs = dt_ms;
-        jlog.phase = static_cast<unsigned>(scene_seq % (phases ? phases : 32));
-        jlog.totalPhases = phases ? phases : 32;
-        jlog.pixelX = s_injected_jitter.pixelX;
-        jlog.pixelY = s_injected_jitter.pixelY;
-        jlog.ndcX = s_injected_jitter.ndcX;
-        jlog.ndcY = s_injected_jitter.ndcY;
-        jlog.injectedWrites = scene_writes_this_eval;
-        jlog.rejections = jitter_rejection_count.load(std::memory_order_relaxed);
-        jlog.evalJx = inputs.jitterX;
-        jlog.evalJy = inputs.jitterY;
-        jlog.syncOk = has_fresh_scene_jitter;
-        jlog.cameraValid = (s_camera_now.scaleX > 0.0f);
-        jlog.heldJitter = !has_fresh_scene_jitter;
-        jlog.sceneCut = scene_cut || s_camera_reset;
-        jlog.camMoveDist = moveDist;
-        jlog.camRotDeg = std::acos(std::clamp((rotTrace - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
-        jlog.pairCheckValid = pairValidNow;
-        jlog.pairCheckOk = pairOkNow;
-        jlog.pairErrNdc = pairErrNow;
-        edpe::JitterLogger::instance().pushFrame(jlog);
-    }
 
     rearmContextHooks();
 }
@@ -15328,15 +14978,6 @@ void renderJitterDebugView(ID3D11DeviceContext* context, unsigned long long rend
         bridgeCopyResultOut(presentCtx, presentBackbuffer);
     }
 
-    auto& recorder = edpe::JitterViewRecorder::instance();
-    if (recorder.isActive()) {
-        const auto& passInfo = s_jitter_debug_pass->getLastFrameInfo();
-        const bool motionNull = (motionSrv == nullptr);
-        const bool depthNull = (depthSrv == nullptr);
-        recorder.onFrame(context, backbuffer, rendered, bbDesc.Width, bbDesc.Height,
-            renderW, renderH, jx, jy, isHdr, reset,
-            passInfo, motionNull, depthNull, sensitivity, threshold, mode, inputColorSrv);
-    }
 }
 
 void renderHudDebugView(ID3D11DeviceContext* context, unsigned long long rendered,
@@ -16466,7 +16107,6 @@ void STDMETHODCALLTYPE observedOMSetRenderTargets(ID3D11DeviceContext* context, 
         if (immediate) rearmHudDrawProbeFast(context);
         return;
     }
-    if(immediate && context==edpt_compositor74::state.ctx.Get())edpt_compositor74::state.surface.boundary(context,(count && count!=D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && targets)?targets[0]:nullptr,count==D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL);
     const bool in_edpe = s_in_edpe_present.load(std::memory_order_acquire);
     std::unique_lock<std::recursive_mutex> lock(g_scene_ctx_mutex, std::defer_lock);
     if (immediate && !in_edpe) {
@@ -16536,7 +16176,6 @@ void STDMETHODCALLTYPE observedOMSetRenderTargetsAndUnorderedAccessViews(
         if (immediate) rearmHudDrawProbeFast(context);
         return;
     }
-    if(immediate && context==edpt_compositor74::state.ctx.Get())edpt_compositor74::state.surface.boundary(context,(numRTVs && numRTVs!=D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && targets)?targets[0]:nullptr,numRTVs==D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL);
     const bool in_edpe = s_in_edpe_present.load(std::memory_order_acquire);
     std::unique_lock<std::recursive_mutex> lock(g_scene_ctx_mutex, std::defer_lock);
     if (immediate && !in_edpe) {
@@ -16791,7 +16430,6 @@ void STDMETHODCALLTYPE observedExecuteCommandList(
     feed::Events::beforeWrite(context,nullptr);
     feed::Events::unsupported(context);
 #endif
-    if(cobra_input::active) cobra_input::active->unhandled(cobra_input::Kind::commandList);
     s_count_execute_command_list.fetch_add(1, std::memory_order_relaxed);
     logContextHookOnce(context, kExecuteCommandList, L"ExecuteCommandList", s_log_exec_imm, s_log_exec_def);
 
@@ -17134,13 +16772,6 @@ bool ContextCensusSelectSwapChain(IDXGISwapChain* swap_chain, UINT flags) {
 }
 
 void ContextCensusOnPresent(IDXGISwapChain* swap_chain, unsigned long long frame, UINT flags) {
-    if (edpe::isRunningInEliteProcess()) {
-        cobra_record::present(swap_chain, frame, flags);
-        edpt_census::present(swap_chain, frame, flags);
-        edpt_geometry::present(swap_chain, frame, flags);
-        edpt_v31::present(swap_chain, frame, flags);
-        edpt_live_camera::present(swap_chain, frame, flags);
-    }
     if (!s_config_loaded) {
         s_config_loaded = true;
         auto& cfg = edpe::Config::instance();
@@ -17178,9 +16809,6 @@ void ContextCensusOnPresent(IDXGISwapChain* swap_chain, unsigned long long frame
         s_cb_map_bounce_configured.store(true, std::memory_order_release);
         edpe::NgxContext::set_preset(static_cast<uint32_t>(cfg.dlssPreset));
         edpe::UpscalerManager::instance().setFsrVelocityFactor(cfg.fsrVelocityFactor);
-        edpe::JitterLogger::instance().setSampleInterval(cfg.jitterLogInterval);
-        edpe::JitterLogger::instance().setFlushIntervalMs(cfg.jitterLogFlushMs);
-        edpe::JitterLogger::instance().setLoggingEnabled(cfg.devMode && cfg.jitterLogEnabled);
 
         // Backend ids: 1 DLSS, 2 AMD FSR 3.1.2, 3 Modded TAA, 4 TAA, 5 AMD FSR 4.1.2, 6 DittoSR, 7 Intel XeSS.
         if (cfg.upscalerBackend >= 1 && cfg.upscalerBackend <= 7) {
@@ -17552,7 +17180,7 @@ void ContextCensusOnPresent(IDXGISwapChain* swap_chain, unsigned long long frame
                 commitMainCamera(rendered_frame, dummy_cut);
             }
         }
-        if (edpe::Config::instance().cameraTraceEnabled) {
+        if (false) {
             std::vector<std::wstring> toFlush;
             {
                 std::lock_guard<std::recursive_mutex> sceneLock(g_scene_ctx_mutex);
@@ -17821,51 +17449,6 @@ void ContextCensusOnPresent(IDXGISwapChain* swap_chain, unsigned long long frame
             }
         }
 
-        if (edpe::JitterLogger::instance().shouldSampleFrame(frame, false) &&
-            !edpe::UpscalerManager::instance().isReconstructionActive() &&
-            !s_jitter_debug_view.load(std::memory_order_relaxed) &&
-            !s_hud_debug_view.load(std::memory_order_relaxed)) {
-            static LARGE_INTEGER s_last_present_qpc{};
-            static LARGE_INTEGER s_present_freq{};
-            if (s_present_freq.QuadPart == 0) QueryPerformanceFrequency(&s_present_freq);
-            LARGE_INTEGER now_qpc;
-            QueryPerformanceCounter(&now_qpc);
-            float dt_ms = 16.67f;
-            if (s_last_present_qpc.QuadPart > 0 && s_present_freq.QuadPart > 0) {
-                dt_ms = static_cast<float>((now_qpc.QuadPart - s_last_present_qpc.QuadPart) * 1000.0 / s_present_freq.QuadPart);
-            }
-            s_last_present_qpc = now_qpc;
-
-            static unsigned s_last_writes = 0;
-            const unsigned cur_writes = jittered_writes_count.load(std::memory_order_relaxed);
-            const unsigned writes_this_frame = cur_writes - s_last_writes;
-            s_last_writes = cur_writes;
-
-            const unsigned active_phases = s_active_jitter_phases.load(std::memory_order_relaxed);
-            const unsigned long long scene_seq = jitter_frame_index.load(std::memory_order_relaxed);
-            edpe::JitterFrameLog jlog{};
-            jlog.frame = frame;
-            jlog.timeMs = getJitterLogTimeMs();
-            jlog.deltaMs = dt_ms;
-            jlog.phase = static_cast<unsigned>(scene_seq % (active_phases ? active_phases : 32));
-            jlog.totalPhases = active_phases ? active_phases : 32;
-            jlog.pixelX = s_injected_jitter.pixelX;
-            jlog.pixelY = s_injected_jitter.pixelY;
-            jlog.ndcX = s_injected_jitter.ndcX;
-            jlog.ndcY = s_injected_jitter.ndcY;
-            jlog.injectedWrites = writes_this_frame;
-            jlog.rejections = jitter_rejection_count.load(std::memory_order_relaxed);
-            jlog.evalJx = 0.0f;
-            jlog.evalJy = 0.0f;
-            jlog.syncOk = (s_jitter_injected_frame == frame && writes_this_frame > 0);
-            jlog.cameraValid = (s_camera_now.scaleX > 0.0f);
-            jlog.heldJitter = (writes_this_frame == 0);
-            jlog.sceneCut = false;
-            jlog.pairCheckValid = s_phase_audit_last_valid.load(std::memory_order_relaxed);
-            jlog.pairCheckOk = s_phase_audit_last_ok.load(std::memory_order_relaxed);
-            jlog.pairErrNdc = s_phase_audit_last_err_ndc.load(std::memory_order_relaxed);
-            edpe::JitterLogger::instance().pushFrame(jlog);
-        }
     }
     const bool devModeEnabled = edpe::Config::instance().devMode;
     const bool periodicInterval =
@@ -18097,17 +17680,6 @@ void ContextCensusAfterPresent(IDXGISwapChain* swap_chain, UINT flags) {
     s_in_edpe_present.store(false, std::memory_order_release);
     if ((flags & DXGI_PRESENT_TEST) || observed_swap_chain != swap_chain || !patched_table) return;
     rearmContextHooks();
-    auto& mgr = edpe::UpscalerManager::instance();
-    const UINT reconOutW = s_recon_output_width.load(std::memory_order_relaxed);
-    const UINT reconOutH = s_recon_output_height.load(std::memory_order_relaxed);
-    edpe::RenderDocBridge::instance().onFramePresented(
-        edpe::kVersion,
-        static_cast<int>(mgr.getBackend()),
-        static_cast<int>(mgr.getMode()),
-        s_observed_scene_width.load(std::memory_order_relaxed),
-        s_observed_scene_height.load(std::memory_order_relaxed),
-        reconOutW ? reconOutW : s_swapchain_width.load(std::memory_order_relaxed),
-        reconOutH ? reconOutH : s_swapchain_height.load(std::memory_order_relaxed));
 }
 
 bool ContextCensusRequestBindSequence() {

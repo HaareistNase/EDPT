@@ -4,13 +4,14 @@
 #include <windows.h>
 #include <d3d11_4.h>
 #include <dxgi.h>
-static bool pressed=false;
-SHORT testKey(int key){return pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
+static bool reportKey=false,pressed=false,filterKey=false;
+SHORT testKey(int key){return reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
 #define GetAsyncKeyState testKey
 #define GetForegroundWindow GetDesktopWindow
 #include "CobraLive/scene_output.cpp"
 #undef GetForegroundWindow
 #undef GetAsyncKeyState
+namespace feed {bool batchWritesTracked(ID3D11DeviceContext*) noexcept {return false;}}
 using namespace feed;
 // No display mode change. Only emulate the game's chain and input, use the actual devices.
 struct Chain:IDXGISwapChain{
@@ -51,11 +52,40 @@ int main(){
  if(!expect(false,false)||!expect(true,true)||!sceneFixture())return 1;
  auto route=sceneFixture();if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
  if(!expect(false,true)||route->compareNative)return 3;
+ if(!route->r.aa||showStatus)return 22;
+ filterKey=true;
+ if(!expect(false,true)||route->r.aa||!expect(false,true)||route->r.aa)return 15;
+ filterKey=false;
+ if(!expect(false,true))return 16;
+ route->r.filterPass=true;
+ int forwarded=0;
+ Events::bind(route->r.c.Get());
+ Events::unsupported(route->r.c.Get());
+ if(!Events::submit(route->r.c.Get(),3,1,0,[&]{++forwarded;})||forwarded!=1||route->state!=Router::waiting)return 17;
+ route->r.filterPass=false;
+ // One report while held, including when a frame is rejected.
+ reportKey=true;
+ route->reject();
+ if(!expect(false,true)||!expect(false,true))return 20;
+ reportKey=false;
+ if(!expect(false,true))return 21;
+ // Services -> galaxy -> system -> orrery -> services. No key required.
+ for(int focus:{5,6,7,8,5}){
+  testNavigationMap=mapFocus(focus);
+  if(!expect(false,!testNavigationMap)||route->compareNative!=testNavigationMap||choice.manualDX11)return 8;
+ }
+ if(!expect(false,true)||route->r.aa)return 9;
+ filterKey=true;
+ if(!expect(false,true)||!route->r.aa)return 18;
+ filterKey=false;
  route->state=Router::overlay;route->post.step=11;route->post.last=chain.back;
  if(!expect(false,false)||!expect(true,false)||!route->compareNative)return 4;
  sceneStop(&chain);
  chain.sc.BufferDesc.Width=0;
  if(!expect(false,false)||!expect(true,true)||!expect(false,true)||sceneFixture())return 5;
+ reportKey=true;
+ if(!expect(false,true)||!expect(false,true))return 22;
+ reportKey=false;
  chain.sc.BufferDesc.Width=1920;
  if(!expect(false,true)||sceneFixture()||!expect(true,false)||!expect(false,false))return 6;
  if(!expect(true,true)||!sceneFixture()||sceneFixture()->compareNative)return 7;

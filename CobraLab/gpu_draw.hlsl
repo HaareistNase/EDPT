@@ -46,11 +46,7 @@ bool accepts(uint4 record,uint primitive,float2 bary,bool front,float distanceTo
 
 #if defined(PATH28_LIGHT) || defined(LIT)
 #define ENABLE_DIRECT
-#ifdef EDPT_REFERENCE77
-#include "direct77.hlsli"
-#else
 #include "direct.hlsli"
-#endif
 #endif
 #include "transfer.hlsli"
 

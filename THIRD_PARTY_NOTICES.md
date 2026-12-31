@@ -1,6 +1,6 @@
 # Credits und Lizenzhinweise
 
-EDPT v0.3 nutzt folgende Komponenten. Die Lizenztexte liegen im Ordner licenses.
+EDPT v0.5 (Path78-AA) nutzt folgende Komponenten. Die Lizenztexte liegen im Ordner licenses.
 
 - EDPE von filispeen, Apache License 2.0, siehe licenses/EDPE-Apache-2.0.txt. Basis der DXGI- und D3D11-Integration. EDPT ändert die Erfassung der Geometrie und die Ausgabe über DX12. https://github.com/filispeen/EDPE
 - Dear ImGui, Copyright (c) 2014–2026 Omar Cornut, MIT, siehe licenses/Dear-ImGui-MIT.txt.
@@ -17,3 +17,5 @@ Elite Dangerous und Odyssey gehören ihren jeweiligen Rechteinhabern. EDPT ist e
 - [NVIDIA RTX](https://developer.nvidia.com/rtx)
 - [Microsoft DirectX Raytracing Specification](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)
 - [ED-UP](https://github.com/characterecho-sean/ed-unofficial-patch/blob/main/docs/fixes.md) als Hintergrund zur Diskussion der Stationsperformance
+
+EDPT passt den EDPE-Einstiegspunkt an und ersetzt die Protokollschnittstellen durch inaktive Funktionen. Die genaue Quellversion und der Patch sind in BUILD.md im Repository dokumentiert.

@@ -15,8 +15,10 @@ namespace feed {
 // One live Output per render thread. ResizeBuffers destroys it before reinitialization.
 inline thread_local UINT frameWidth=3840,frameHeight=2160;
 using Microsoft::WRL::ComPtr;
+inline thread_local HRESULT lastFailure=S_OK;
+inline thread_local int failureLine=0;
 inline void check(HRESULT hr,int line){
- if(FAILED(hr)){std::cerr<<"HRESULT "<<std::hex<<hr<<std::dec<<" line "<<line<<"\n";throw std::runtime_error("GPU call");}
+ if(FAILED(hr)){lastFailure=hr;failureLine=line;throw std::runtime_error("GPU call");}
 }
 #define GPU(x) feed::check((x),__LINE__)
 struct Shared {
@@ -59,6 +61,7 @@ struct Stream {
  ComPtr<ID3D11UnorderedAccessView> dest;
  ComPtr<ID3D11ComputeShader> convert;
  Shared geometry;
+ const char* reason=nullptr;UINT64 request=0;
  UINT capacity=0,count=0;
  // 4096 x 4096 vertices, 3 vertices per triangle, 64 triangles per bit.
  using UVMask=std::array<UINT,683*4>;
@@ -165,6 +168,9 @@ struct Stream {
   ID3D11Buffer* buffers[4]{};ctx->SOGetTargets(4,buffers);
   bool busy=false;for(auto p:buffers)if(p){p->Release();busy=true;}
   if(!gs||busy||old||topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST||!vertices||vertices%3||!instances||vertices>(capacity-count)/instances){
+   reason=!gs?"shader":busy?"streamBusy":old?"existingGS":topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST?"topology":
+     !vertices||vertices%3||!instances?"counts":"capacity";
+   request=UINT64(vertices)*instances;
    draw();return false;
   }
   UINT offsets[]={count*16,count*8,count*16}; ID3D11Buffer* outputs[]={positions.Get(),uvStream.Get(),idStream.Get()};

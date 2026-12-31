@@ -11,3 +11,8 @@ void EdpeLogSetSessionHeaderProvider(EdpeLogHeaderProvider provider);
 void EdpeLogFlush();
 void EdpeLogShutdown(bool waitForThread);
 void EdpeLogDumpRecent(HANDLE file);
+
+#ifdef COBRA_FEED_OFFLINE
+#define EdpeLog(...) ((void)0)
+#define EdpeLogWriteRaw(...) ((void)0)
+#endif

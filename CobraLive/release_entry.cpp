@@ -1,0 +1,33 @@
+// Adapted from EDPE dllmain.cpp (Apache-2.0). No crash handler or startup log.
+#include "cobra_camera_inject.h"
+#include "discord_rpc.h"
+#include "fg_integration.h"
+#include "frame_limiter.h"
+#include "latency_manager.h"
+#include "log.h"
+#include "station_opt.h"
+#include "system_info.h"
+#include "update_checker.h"
+#include <windows.h>
+
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID lpvReserved) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(module);
+        edpe::initSystemInfo(module);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        edpe::DiscordRpc::instance().requestStop();
+        edpe::UpdateChecker::instance().requestStop();
+        edpe::station_opt::shutdown();
+        edpe::cobra_camera::EngineHookManager::instance().shutdown();
+        edpe::cobra_camera::MapFocusPoller::shutdown(lpvReserved == nullptr);
+        if (lpvReserved != nullptr) {
+            edpe::FgRuntime::instance().onProcessExit();
+            edpe::LatencyManager::instance().onProcessExit();
+        } else {
+            edpe::FgRuntime::instance().shutdown();
+            edpe::LatencyManager::instance().shutdown();
+        }
+        edpe::FrameLimiter::instance().shutdown();
+    }
+    return TRUE;
+}

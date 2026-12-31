@@ -13,9 +13,6 @@
 *.zip
 *.bin
 /local-history/
-/V150/
-/CobraLab/check_*.exe
-
 *.exe
 *.tsv
 __pycache__/

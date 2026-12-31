@@ -3,18 +3,22 @@
 #include <cstdio>
 #include <initializer_list>
 int main(){
- for(int f=-1;f<=12;++f){
-  feed::MapRoute r;
-  const bool map=feed::mapFocus(f);
-  assert(r.native(map,false));
-  assert(!r.native(map,true));
-  assert(!r.native(false,false));
-  assert(r.native(map,true));
-  assert(r.native(false,false));
+ for(int focus=-1;focus<=16;++focus){
+  const bool map=feed::mapFocus(focus);
+  assert(map==(focus==6||focus==7||focus==8));
+  for(bool manual:{false,true})for(bool toggle:{false,true}){
+   feed::MapRoute route{manual};
+   const bool chosen=manual!=toggle;
+   assert(route.native(map,toggle)==(chosen||map));
+   assert(route.manualDX11==chosen);
+   assert(route.native(map,false)==(chosen||map));
+   assert(route.native(false,false)==chosen);
+  }
  }
- feed::MapRoute r;
- assert(!r.native(false,true));
- for(int f:{6,7,8,7,6})assert(!r.native(feed::mapFocus(f),false));
- assert(!r.native(false,false));
- puts("PASS map routing, manual DX11 and DX12, FSS and map transitions");
+ for(int prev:{0,5,11,12})for(int view:{6,7,8}){
+  feed::MapRoute r{false};
+  for(int f:{prev,view,7,8,6,prev,9})
+   assert(r.native(feed::mapFocus(f),false)==(f>=6&&f<=8));
+ }
+ puts("PASS manual selection, services, nested navigation maps, FSS");
 }

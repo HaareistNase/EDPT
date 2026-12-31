@@ -7,22 +7,22 @@
 #include "gpu_panels.h"
 #include "gpu_grid.h"
 #include "planet.h"
-  #include "pipeline_probe.h"
-#include "hdr_pair.h"
+#include "feed_generated/aaVS.h"
+#include "feed_generated/aaPS.h"
 namespace feed {
 // One immediate-context producer and one direct queue on the same adapter.
 struct Runtime {
-  PipelineProbe probe;
  bool optimizeMaterials() const noexcept {
   return true; // Both paths retain the Path77 material cache.
  }
-  struct DrawRange {UINT end,draw,kind,vsTag,psTag;};
-  std::vector<DrawRange> spans;
-  HdrPair pair;
  ComPtr<ID3D11Buffer> viewportCB;
  Timeline sync;
  Stream stream;
  Shared traced;
+ bool aa=false,filterPass=false,filtered=false;
+ ComPtr<ID3D11VertexShader> aaVS;
+ ComPtr<ID3D11PixelShader> aaPS;
+ ComPtr<ID3D11ShaderResourceView> aaInput;
  Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter;
  unsigned lightBits=48;
  bool hasHeadlight=false;
@@ -40,7 +40,7 @@ struct Runtime {
   ComPtr<ID3D12CommandAllocator> alloc;
   ComPtr<ID3D12GraphicsCommandList4> list;
  };
- Commands commands[FrameTimes::slots];
+ Commands commands[FrameSlots::slots];
  ComPtr<ID3DDeviceContextState> isolated;
  UINT64 done=0;
  UINT pendingVertices=0;
@@ -80,6 +80,9 @@ struct Runtime {
   if(!(support.Support2&D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))throw std::runtime_error("HDR store unavailable");
   traced.init(a,d,frameWidth,frameHeight,support.Format,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
   renderer.hdr=traced.resource;
+  GPU(a->CreateVertexShader(edgeVS,sizeof(edgeVS),nullptr,&aaVS));
+  GPU(a->CreatePixelShader(edgePS,sizeof(edgePS),nullptr,&aaPS));
+  GPU(a->CreateShaderResourceView(traced.texture.Get(),nullptr,&aaInput));
   renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,headBefore,headAfter,lights,full,tri);
   for(auto& x:commands){
    GPU(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&x.alloc)));
@@ -88,34 +91,25 @@ struct Runtime {
   }
  }
  void retire(UINT index){
-  auto& times=renderer.times;
+  auto& times=renderer.frames;
   const UINT64 target=times.slot[index].ready;
   if(!target)return;
   if(sync.second->GetCompletedValue()<target){
    GPU(sync.second->SetEventOnCompletion(target,nullptr));
   }
   GPU(renderer.device->GetDeviceRemovedReason());
-  if(pair.owner==int(index)){
-   int diff=pair.compare();
-   auto& row=probe.rows[pair.row];
-   if(row.at==pair.key)row.different=diff;
-   if(pair.row>=PipelineProbe::capacity-PipelineProbe::blockSize||!probe.target)pair.staging.Reset();
-  }
-  times.collect(index);
   times.slot[index].ready=0;
  }
  void drain(){
-  // After explicit drains, keep the newest valid GPU sample.
-  for(UINT j=0;j<FrameTimes::slots;++j)retire(UINT((done/2+j)%FrameTimes::slots));
+  for(UINT j=0;j<FrameSlots::slots;++j)retire(UINT((done/2+j)%FrameSlots::slots));
   GPU(renderer.device->GetDeviceRemovedReason());
  }
  void begin(){
   if(active)throw std::logic_error("duplicate begin");
   // trace() already queued the wait before copying HDR on this same context.
-  probe.mark(PipelineProbe::geometry);
   hasHeadlight=hasCones=hasFlare=false;planet.begin();
   tri.begin();
-  grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;spans.clear();panels.begin();materials=false;active=true;
+  grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;panels.begin();materials=false;active=true;
  }
  void inputs(ID3D11Texture2D* base,const std::array<ComPtr<ID3D11Texture2D>,3>& maps){
   if(!active||materials)throw std::logic_error("material order");
@@ -136,70 +130,61 @@ struct Runtime {
  void copyHDR(ID3D11Texture2D* scene){
   // The scene is still bound as an RTV at the first panel, as an SRV at Bloom.
   ComPtr<ID3DDeviceContextState> saved;
+  ComPtr<ID3D11RenderTargetView> target;
+  if(aa){
+   ComPtr<ID3D11Device> device;scene->GetDevice(&device);
+   D3D11_RENDER_TARGET_VIEW_DESC desc{};
+   desc.Format=DXGI_FORMAT_R11G11B10_FLOAT;desc.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+   device->CreateRenderTargetView(scene,&desc,&target);
+  }
   c->SwapDeviceContextState(isolated.Get(),&saved);
-  c->CopyResource(scene,traced.texture.Get());
+  filtered=target.Get()!=nullptr;
+  if(target){
+   filterPass=true;
+   c->ClearState();
+   D3D11_VIEWPORT vp{0,0,float(frameWidth),float(frameHeight),0,1};
+   c->RSSetViewports(1,&vp);
+   c->OMSetRenderTargets(1,target.GetAddressOf(),nullptr);
+   c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+   c->VSSetShader(aaVS.Get(),nullptr,0);
+   c->PSSetShader(aaPS.Get(),nullptr,0);
+   c->PSSetShaderResources(0,1,aaInput.GetAddressOf());
+   c->PSSetConstantBuffers(0,1,viewportCB.GetAddressOf());
+   c->Draw(3,0);
+   c->ClearState();
+   filterPass=false;
+  }else c->CopyResource(scene,traced.texture.Get());
   c->SwapDeviceContextState(saved.Get(),nullptr);
  }
  // One producer and one recorder. No DX11 calls on the worker. Join before
  // submitting the list, on failure and before any slot or runtime can be reused.
  struct RecordJob {
   Runtime& rt;
-  UINT layers,lights;
-  long long qpc;
+  UINT layers;
   PTP_WORK work=nullptr;
-  bool threaded=false,reuse=false,paired=false,baseline=false;
-
-  void render(ID3D12GraphicsCommandList4* l){
-   rt.renderer.record(l,rt.stream,layers,reuse,baseline);
-  }
-  long long retireTicks=0,recordTicks=0;
+  bool threaded=false,reuse=false;
   std::exception_ptr failure;
+  void render(ID3D12GraphicsCommandList4* l){
+   rt.renderer.record(l,rt.stream,layers,reuse);
+  }
   void record(){
-   auto& ts=rt.renderer.times;
-
-   ts.current=UINT((rt.done/2)%FrameTimes::slots);
-   auto start=qpc?PipelineProbe::now():0;
+   auto& ts=rt.renderer.frames;
+   ts.current=UINT((rt.done/2)%FrameSlots::slots);
    rt.retire(ts.current);
-   auto middle=qpc?PipelineProbe::now():0;
    auto& cmd=rt.commands[ts.current];
    GPU(cmd.alloc->Reset());GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
-   // Validate the selected material path against its own fresh AS.
-   // Both use this one set of captured inputs and the same feature flags.
-   auto& pair=rt.pair;
-   bool check=rt.probe.active&&!rt.probe.native&&rt.probe.count%PipelineProbe::blockSize==0;
-   if(check){
-    rt.probe.active->different=-2;
-    check=pair.init(rt.renderer.device.Get(),rt.renderer.hdr.Get());
-   }
-   if(check){
-    render(cmd.list.Get());
-    pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),0);
-   }
-   ts.begin(rt.stream.count,lights,rt.lightBits,qpc);
    render(cmd.list.Get());
-   if(check){
-    pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),1);
-    paired=true;pair.owner=int(ts.current);pair.row=rt.probe.count;pair.key=qpc;
-   }
    GPU(cmd.list->Close());
-   if(qpc){retireTicks=middle-start;recordTicks=PipelineProbe::now()-middle;}
   }
   static void CALLBACK invoke(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK) noexcept {
    auto& self=*static_cast<RecordJob*>(context);
    try{self.record();}catch(...){self.failure=std::current_exception();}
   }
   void replaceWithReuse(){
-   auto& cmd=rt.commands[rt.renderer.times.current];
+   auto& cmd=rt.commands[rt.renderer.frames.current];
    GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
    reuse=true;
    render(cmd.list.Get());
-   if(paired){
-    // Validate the previous AS against a fresh build of the same capture.
-    rt.pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),0);
-    reuse=false;
-    render(cmd.list.Get());
-    rt.pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),1);
-   }
    GPU(cmd.list->Close());
   }
   void start(){
@@ -223,8 +208,7 @@ struct Runtime {
   c->SwapDeviceContextState(isolated.Get(),&prev);
   c->CSSetConstantBuffers(3,1,viewportCB.GetAddressOf());
   const bool ground=planet.terrainReady&&planet.ready;
-  RecordJob job{*this,UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|lightBits,
-                grid.count,probe.active?probe.active->at:0};
+  RecordJob job{*this,UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|lightBits};
   // The retired sample is a scheduling hint only. Never reuse from it.
   const bool adaptive=true; // Same exact reuse policy on both sides.
   const bool eligible=stream.checked&&stream.count==reusableVertices;
@@ -235,24 +219,12 @@ struct Runtime {
    else if(stream.identical(c.Get(),old)){stable=true;pendingVertices=0;}
    else if(old!=~0u){pendingVertices=0;comparisonDelay=31;}
   }
-  const bool checkFrame=probe.active&&!probe.native&&probe.count%PipelineProbe::blockSize==0;
-  if(adaptive&&checkFrame){pendingVertices=0;comparisonDelay=0;}
-  const bool compare=eligible&&!comparisonDelay&&!pendingVertices
-      &&(adaptive||!checkFrame)
-      &&(adaptive||sync.second->GetCompletedValue()==done);
-  if(probe.active){
-   probe.active->ground=ground;
-   probe.active->reason=!stream.checked?1:!eligible?2:pendingVertices?3:comparisonDelay?4:5;
-  }
+  const bool compare=eligible&&!comparisonDelay&&!pendingVertices;
   reusableVertices=0;
   if(comparisonDelay)--comparisonDelay;
-  job.baseline=probe.active && probe.active->path==77;
   job.start();
-  probe.mark(PipelineProbe::grid);
   if(full)grid.publish(c.Get(),(lightBits&32)!=0);
-  probe.mark(PipelineProbe::panels);
   if(full&&!beforeHud)panels.publish(c.Get());
-  probe.mark(PipelineProbe::stream);
   ID3D11ShaderResourceView* lens=full&&grid.count?grid.view.Get():nullptr;
   c->CSSetShaderResources(11,1,&lens);
   if(full)c->CSSetUnorderedAccessViews(3,1,tri.coords.GetAddressOf(),nullptr);
@@ -261,24 +233,13 @@ struct Runtime {
   lens=nullptr;
   c->CSSetShaderResources(11,1,&lens);
   c->SwapDeviceContextState(prev.Get(),nullptr);
-  auto sample=probe.active;
-  probe.mark(PipelineProbe::signal);
-  long long t=0;
-  if(sample){sample->bits=lightBits;sample->vertices=stream.count;sample->lights=grid.count;t=PipelineProbe::now();}
-  auto split=[&](UINT i){if(sample){auto n=PipelineProbe::now();sample->cpu[i]+=n-t;t=n;}};
-  if(sample){
-   sample->behind=sync.second->GetCompletedValue()<done;
-   t=PipelineProbe::now();
-  }
-  GPU(c->Signal(sync.first.Get(),done+1));split(PipelineProbe::signalCpu);c->Flush();
-  split(PipelineProbe::flush);
+  GPU(c->Signal(sync.first.Get(),done+1));c->Flush();
   job.join();
   // Only a successful Map of this submission can elide BLAS and TLAS.
-  // Wait only after an exact hit or for a dedicated HDR validation frame.
   if(compare){
    UINT dirty=~0u;
    if((adaptive||sync.second->GetCompletedValue()==done+1)
-      &&stream.identical(c.Get(),dirty,adaptive&&(stable||job.paired))){
+      &&stream.identical(c.Get(),dirty,stable)){
     job.replaceWithReuse();
     stable=adaptive;
    }else{
@@ -286,22 +247,8 @@ struct Runtime {
     if(adaptive&&dirty==~0u)pendingVertices=stream.count;
     else comparisonDelay=dirty==~0u?63:31;
    }
-   if(sample&&dirty!=~0u){
-    sample->reason=dirty?6:7;sample->dirtyRows=dirty;sample->witness=stream.witness;
-    if(dirty)for(const auto& span:spans)if(span.end>=stream.witness){
-     sample->drawId=span.draw;sample->kind=span.kind;
-     sample->vsTag=span.vsTag;sample->psTag=span.psTag;break;
-    }
-   }
   }
-  split(PipelineProbe::joinCpu);
-  if(sample){
-   sample->asyncRecord=job.threaded;sample->reuseAS=job.reuse;
-   sample->cpu[PipelineProbe::retire]=job.retireTicks;
-   LARGE_INTEGER hz;QueryPerformanceFrequency(&hz);
-   sample->recordUs=UINT(job.recordTicks*1000000.0/hz.QuadPart);
-  }
-  auto& times=renderer.times;
+  auto& times=renderer.frames;
   auto& l=commands[times.current].list;
   GPU(queue->Wait(sync.second.Get(),done+1));
   ID3D12CommandList* list=l.Get();queue->ExecuteCommandLists(1,&list);
@@ -309,11 +256,8 @@ struct Runtime {
   times.slot[times.current].ready=done;
   reusableVertices=stream.count;
   // The next producer signal follows this copy on the immediate context.
-  split(PipelineProbe::submit);
   GPU(c->Wait(sync.first.Get(),done));
-  split(PipelineProbe::wait);probe.mark(PipelineProbe::resume);
   copyHDR(scene);
-  probe.mark(PipelineProbe::hdr);
  }
 };
 }

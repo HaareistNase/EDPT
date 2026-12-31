@@ -1,19 +1,23 @@
 #pragma once
 #include "triangle_material.h"
 #include <fstream>
-#include "gpu_times.h"
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
-#include "feed_generated/station77.h"
 #endif
 namespace feed {
+
+ struct FrameSlots {
+  static constexpr UINT slots=3;
+  struct Slot {UINT64 ready=0;} slot[slots];
+  UINT current=0;
+ };
 struct Renderer {
- FrameTimes times;
+ FrameSlots frames;
  ComPtr<ID3D12Resource> detailChain,detailSource;
  ComPtr<ID3D12Device5> device;
  ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
- ComPtr<ID3D12PipelineState> pipeline,reference77;
+ ComPtr<ID3D12PipelineState> pipeline;
  ComPtr<ID3D12DescriptorHeap> heap;
  D3D12_RAYTRACING_GEOMETRY_DESC geo{};
  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bottom{},top{};
@@ -109,14 +113,8 @@ struct Renderer {
   D3D12_COMPUTE_PIPELINE_STATE_DESC pd{root.Get(),{code.data(),code.size()}};
 #endif
   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pipeline)));
-#if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
-  pd.CS={station77Shader,sizeof(station77Shader)};
-  GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&reference77)));
-#endif
  }
- #include "reference66.inl"
- void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers,bool reuse=false,bool baseline=false){
-  times.stamp(l,0);
+ void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers,bool reuse=false){
   if(!s.count||s.count%3||s.count>maxVertices)throw std::invalid_argument("invalid geometry");
   auto transition=[&](ID3D12Resource* res,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){
    D3D12_RESOURCE_BARRIER x{};x.Transition={res,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,a,b};l->ResourceBarrier(1,&x);
@@ -129,7 +127,6 @@ struct Renderer {
   geo.Triangles.VertexCount=s.count;
   D3D12_RESOURCE_BARRIER fence{};fence.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
   l->ResourceBarrier(1,&fence);
-  times.stamp(l,1);
   if(!reuse)l->BuildRaytracingAccelerationStructure(&bottom,0,nullptr);
   // Independent detail levels can copy while the BLAS builds.
   if(detailChain){
@@ -148,9 +145,8 @@ struct Renderer {
   fence.UAV.pResource=tlas.Get();
   l->BuildRaytracingAccelerationStructure(&top,0,nullptr);l->ResourceBarrier(1,&fence);
   }
-  times.stamp(l,2);
   l->SetComputeRootSignature(root.Get());
-  l->SetPipelineState(baseline&&reference77?reference77.Get():pipeline.Get());
+  l->SetPipelineState(pipeline.Get());
   l->SetDescriptorHeaps(1,heap.GetAddressOf());
   l->SetComputeRoot32BitConstant(3,layers,0);
   l->SetComputeRootShaderResourceView(0,tlas->GetGPUVirtualAddress());
@@ -158,7 +154,6 @@ struct Renderer {
   l->SetComputeRootShaderResourceView(2,positions->GetGPUVirtualAddress());
   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   l->Dispatch(dispatchWidth,dispatchHeight,1);
-  times.stamp(l,3);
   transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
   transition(positions.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
  }

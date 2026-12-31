@@ -1,42 +1,22 @@
-# EDPT v0.3
+## Installation von EDPT v0.5
 
-## Installation von EDPT v0.3 (Path78)
+Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.5/EDPT-0.5-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
 
-Du brauchst Elite Dangerous Odyssey auf einem Windows-PC (64 Bit), eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen aktuellen Grafiktreiber.
+1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.5/EDPT-0.5-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.5-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
+2. Öffne in Steam die lokalen Dateien von Elite Dangerous und darin `Products\elite-dangerous-odyssey-64`. Bei anderen Bibliotheken oder Launchern suche den Ordner mit **EliteDangerous64.exe**.
+3. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere ausschließlich die neue **dxgi.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
 
-1. Lade [EDPT-0.3-win64.zip](https://github.com/HaareistNase/EDPT/releases/download/v0.3/EDPT-0.3-win64.zip) und die [SHA-256-Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.3/EDPT-0.3-win64.zip.sha256) herunter. Die automatisch erzeugten GitHub-Archive „Source code“ enthalten nur den Quellcode.
-2. Prüfe im Downloadordner mit PowerShell `Get-FileHash .\EDPT-0.3-win64.zip -Algorithm SHA256`. Vergleiche den Wert mit der Prüfsummendatei. Entpacke das ZIP bei Übereinstimmung.
-3. Beende Elite und den Launcher. Öffne in der Steam-Bibliothek per Rechtsklick auf Elite Dangerous **Verwalten → Lokale Dateien durchsuchen**. Wechsle dort zu `Products\elite-dangerous-odyssey-64`. Bei anderen Installationen suche den Odyssey-Ordner mit `EliteDangerous64.exe`.
-4. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Kläre zuerst, zu welchem Mod sie gehört. Mehrere DXGI-Mods können denselben Dateinamen belegen.
-5. Kopiere **nur `dxgi.dll` direkt neben `EliteDangerous64.exe`**. Der Launcher-Ordner und Windows-Systemverzeichnisse sind dafür ungeeignet.
+   `D:\Games\Steam\steamapps\common\Elite Dangerous\Products\elite-dangerous-odyssey-64\dxgi.dll`
 
-Beispiel für eine Steam-Bibliothek auf Laufwerk D
+4. Starte Odyssey wie gewohnt. Drücke im aktiven Spielfenster **Strg+F6**. EDPT startet mit Kantenglättung, reduzierter Schattenabtastung und Umgebungslicht. Die Statusbalken sind ausgeblendet. Mit **Strg+F9** kannst du die Ausgabe prüfen.
+5. Für Updates wiederhole die Schritte mit der neuen DLL. Zur Deinstallation beende Spiel und Launcher, entferne die EDPT-DLL und stelle gegebenenfalls die vorherige DLL wieder her. Berichte kannst du separat löschen. Ändere keine Windows-Systemdateien.
 
-```text
-D:\Games\Steam\steamapps\common\Elite Dangerous\Products\elite-dangerous-odyssey-64\dxgi.dll
-```
+## Fehler melden mit Strg+F11
 
-SHA-256 der entpackten `dxgi.dll`
+Drücke **Strg+F11** einmal, während der Fehler sichtbar ist und das Spiel den Fokus hat. Halten erzeugt keine Serie. Suche neben EliteDangerous64.exe nach `EDPT-bug-JJJJMMTT-HHMMSS-mmm.log` (UTC). Falls dort kein Schreiben möglich ist, prüfe `%TEMP%`. Ohne Schreibrechte an beiden Orten entsteht keine Datei.
 
-```text
-8f1bc845a18d06a1e29078e2ed6e805baa558f947511367c1b8104a9f207b081
-```
+EDPT schreibt nur auf Tastendruck einen lokalen Zustandsbericht. Es gibt keine laufende Messreihe, keinen automatischen Upload und keinen automatischen Crashdump. Die Tastenerkennung bleibt aktiv. Bei einem stehenden Bild kann die Taste funktionieren, solange das Spiel die Bildausgabe noch aufruft. Nach einem Prozessabsturz oder bei vollständig blockiertem Renderthread ist kein nachträglicher Bericht möglich.
 
-**Erster Start** — Starte Odyssey wie gewohnt. Das Spiel beginnt in DX11. Drücke im aktiven Spielfenster **Strg+F6** für EDPT. Mit **Strg+F9** schaltest du die Statusanzeige um. Für einen direkten Vergleich lass die Kamera am Landepad stehen und drücke erneut **Strg+F6**. Der Wechsel zurück zu DX11 erfolgt ausschließlich manuell.
+Der Bericht enthält je nach Verfügbarkeit Ausgabeformat, Auflösung, GPU-Kennung, Speicherbudget, Rendererwahl, Schalter und Gerätefehler. Bei aktiver DX12-Sitzung kommen Geometrie, Lichtquellen und Verarbeitungsstand hinzu. `state` bedeutet 0 wartend, 1 Geometrie, 2 beleuchtet, 3 Overlay oder 4 verworfen. `post` zeigt den Fortschritt der Nachbearbeitung. `reject` ist bei einem verworfenen Bild relevant. `aa` bezeichnet die Auswahl und `aaApplied` die tatsächliche Anwendung.
 
-**Deinstallation** — Schließe Spiel und Launcher, entferne die EDPT-Datei `dxgi.dll` aus dem oben genannten Ordner und lege gegebenenfalls deine Sicherung unter ihrem ursprünglichen Namen zurück.
-
-## Bedienung im aktiven Spielfenster
-
-| Taste | Funktion |
-|---|---|
-| Strg+F6 | DX11 und DX12 umschalten |
-| Strg+F8 | Reduzierte Schattenstrahlen umschalten, anfangs an |
-| Strg+F9 | Statusanzeige ein- oder ausblenden |
-| Strg+F10 | Umgebungslicht umschalten, anfangs an |
-| Strg+F11 | In DX12 Path77 mit Path78 vergleichen, in DX11 die Referenz messen |
-| Strg+F7 | Optionale Effektaufnahme in EDPT-effects.tsv |
-| Strg+Umschalt+F7 | Waffenaufnahme in EDPT-weapons.tsv |
-
-
-Die Leistungsmessung mit Strg+F11 schreibt `EDPT-pipeline78.tsv` und `EDPT-gpu78.tsv` im Spielordner. Einzelheiten stehen in [TESTS.md](TESTS.md).
+Prüfe den Inhalt vor der Weitergabe. Füge bei einem [GitHub-Issue](https://github.com/HaareistNase/EDPT/issues) den Bericht, GPU-Modell, Treiberversion, Spielversion, Fenstermodus und Schritte zum Nachstellen bei. Hilfreich sind Screenshots aus derselben Kameraposition und der Hinweis, ob Strg+F6 die Ausgabe wiederherstellt.

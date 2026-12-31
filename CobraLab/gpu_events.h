@@ -26,7 +26,7 @@ struct Events {
   catch(...){current->reject();}
  }
  static void bind(ID3D11DeviceContext* c) noexcept{
-  if(!owns(c))return;
+  if(!owns(c)||current->r.filterPass)return;
   auto& m=current->r.tri;
   if(m.batching&&!m.jobs.empty()&&!batchWritesTracked(c)){current->reject();return;}
   if(current->state==Router::waiting)
@@ -34,10 +34,11 @@ struct Events {
   try{current->bindings();}catch(...){current->reject();}
  }
  static void unsupported(ID3D11DeviceContext* c) noexcept{
-  if(owns(c))current->reject();
+  if(owns(c)&&!current->r.filterPass)current->reject();
  }
  template<class Draw> static bool submit(ID3D11DeviceContext* c,UINT n,UINT instances,UINT first,Draw original,UINT start=0,INT baseVertex=0){
   if(!owns(c))return false;
+  if(current->r.filterPass){original();return true;}
   if(current->state==Router::geometry){
    auto& m=current->r.tri;
    const bool tracked=batchWritesTracked(c);
@@ -45,7 +46,6 @@ struct Events {
    m.batching=tracked;
    m.writes.enable(tracked&&current->r.optimizeMaterials());
   }
-  if(current->effects.recording)current->effects.observe(c,n,instances,UINT(current->state));
   bool sent=false;
   try{current->draw(n,instances,[&]{sent=true;original();},first,start,baseVertex);}
   catch(...){current->reject();if(!sent)original();}

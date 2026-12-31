@@ -195,7 +195,7 @@ struct ScopedFlipOmRestore {
 bool tryRecoverFlipSwapChainAfterFullscreen(IDXGISwapChain* swap_chain, HookTable* tbl, bool& exclusiveFs) {
     if (!swap_chain || !tbl) return false;
 
-    UiOnResize(swap_chain);
+    (void)swap_chain;
 #ifdef COBRA_FEED_OFFLINE
     feed::sceneStop(swap_chain);
 #endif
@@ -262,7 +262,7 @@ HRESULT STDMETHODCALLTYPE observedSetFullscreenState(IDXGISwapChain* swap_chain,
     const auto origSetFs = reinterpret_cast<SetFullscreenStateFn>(tbl->original[kSetFullscreenState]);
     const uint64_t rzGenBefore = tbl->resizeGen;
 
-    UiOnResize(swap_chain);
+    (void)swap_chain;
 #ifdef COBRA_FEED_OFFLINE
     feed::sceneStop(swap_chain);
 #endif
@@ -302,7 +302,7 @@ ULONG STDMETHODCALLTYPE observedRelease(IUnknown* object) {
                 updateObservedSwapChainPresentInfo(false, false, 0, false);
                 s_resetPacingQpc.store(true, std::memory_order_release);
             }
-            UiOnRelease(object);
+            (void)object;
 #ifdef COBRA_FEED_OFFLINE
             feed::sceneStop(object);
 #endif
@@ -323,7 +323,7 @@ HRESULT STDMETHODCALLTYPE observedResizeBuffers(IDXGISwapChain* swap_chain, UINT
     const auto original = reinterpret_cast<ResizeBuffersFn>(tbl->original[kResizeBuffers]);
     edpe::sanitizeD3d11FlipResizeFormat(flipUpgraded, format);
     edpe::sanitizeD3d11FlipResizeParams(flipUpgraded, tearingEnabled, buffer_count, flags, tbl->waitableEnabled);
-    UiOnResize(swap_chain);
+    (void)swap_chain;
 #ifdef COBRA_FEED_OFFLINE
     feed::sceneStop(swap_chain);
 #endif
@@ -360,7 +360,7 @@ HRESULT STDMETHODCALLTYPE observedResizeBuffers1(IDXGISwapChain3* swap_chain, UI
     const auto original = reinterpret_cast<ResizeBuffers1Fn>(tbl->original[kResizeBuffers1]);
     edpe::sanitizeD3d11FlipResizeFormat(flipUpgraded, format);
     edpe::sanitizeD3d11FlipResizeParams(flipUpgraded, tearingEnabled, buffer_count, flags, tbl->waitableEnabled);
-    UiOnResize(swap_chain);
+    (void)swap_chain;
 #ifdef COBRA_FEED_OFFLINE
     feed::sceneStop(swap_chain);
 #endif
@@ -674,7 +674,6 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
     if (frame <= 8 || (edpe::Config::instance().devMode && frame <= 32768 && frame % 1024 == 0)) {
         logContextDispatch(swap_chain, frame);
     }
-    edpe::PerfTracker::instance().onPresentStart(swap_chain);
     ContextCensusOnPresent(swap_chain, frame, flags);
     if (edpe::isRunningInEliteProcess() && (frame == 1 || (frame % 60) == 0)) {
         const auto& cfg = edpe::Config::instance();
@@ -751,7 +750,7 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
     const bool scenePresented=!fgConfigured&&feed::scenePresent(swap_chain,sync_interval,flags,fgPresentHr);
     if(!scenePresented)
 #endif
-    fgRt.onPresent(swap_chain, sync_interval, flags, &presentedViaFgProxy, UiMenuVisible(), &fgPresentHr, loadingPreStandDown);
+    fgRt.onPresent(swap_chain, sync_interval, flags, &presentedViaFgProxy, false, &fgPresentHr, loadingPreStandDown);
     HRESULT result = S_OK;
 #ifdef COBRA_FEED_OFFLINE
     if(scenePresented){
@@ -875,7 +874,6 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
         }
     }
 
-    edpe::PerfTracker::instance().onPresentEnd();
     return result;
 }
 
@@ -946,7 +944,6 @@ void observeSwapChain(IDXGISwapChain* swap_chain,
     const size_t methodCount = swapChainMethods(swap_chain);
     if (!hookObject(swap_chain, methodCount, kPresent,
             reinterpret_cast<void*>(&observedPresent))) {
-        OutputDebugStringW(L"EDPE: swapchain observation disabled (allocation failed)\n");
     } else {
         auto* tbl = tableOf(swap_chain);
         tbl->isSwapChain = true;
@@ -1114,7 +1111,6 @@ void ObserveDxgiFactory(REFIID iid, void* factory) {
     const size_t method_count = factoryMethods(object);
     if (!hookObject(object, method_count, kCreateSwapChain,
             reinterpret_cast<void*>(&observedCreateSwapChain))) {
-        OutputDebugStringW(L"EDPE: factory observation disabled (allocation failed)\n");
     } else if (method_count >= 25) {
         tableOf(object)->methods[kCreateSwapChainForHwnd] =
             reinterpret_cast<void*>(&observedCreateSwapChainForHwnd);
@@ -1125,4 +1121,4 @@ extern "C" unsigned long long WINAPI EdpeObservedPresentCount() {
     return present_count.load(std::memory_order_relaxed);
 }
 
-extern "C" BOOL WINAPI EdpeMenuVisible() { return UiMenuVisible(); }
+extern "C" BOOL WINAPI EdpeMenuVisible() { return false; }

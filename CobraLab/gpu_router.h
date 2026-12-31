@@ -3,13 +3,11 @@
 #include <source_location>
 #include <chrono>
 #include "gpu_phase.h"
-#include "effect_probe.h"
 #include "../CobraLive/src/shader_probe.h"
 namespace feed {
 // One per immediate context. Bindings are sampled at transitions, not per vertex.
 struct Router {
  Runtime& r;
- EffectProbe effects;
  bool (*servicesFocus)() noexcept=nullptr;
  enum State { waiting,geometry,lit,overlay,rejected } state=waiting;
  using Tex=ComPtr<ID3D11Texture2D>;
@@ -179,11 +177,9 @@ struct Router {
     original();return;
    }
    ComPtr<ID3D11VertexShader> vs;r.c->VSGetShader(&vs,nullptr,nullptr);
-   auto sample=r.probe.active;auto tick=sample?PipelineProbe::now():0;
   r.tri.lastPS={};
    UINT uv=r.full && vertices && vertices%3==0 && instances && vertices<=(r.stream.capacity-r.stream.count)/instances ?
       r.tri.capture(r.c.Get(),r.isolated.Get(),r.stream.count/3,vertices/3*instances,vs.Get()):0;
-   if(sample){auto n=PipelineProbe::now();sample->cpu[PipelineProbe::capture]+=n-tick;tick=n;++sample->draws;}
   // RenderDoc pixel histories 18864:4073, 33411:3671, 40621:3432.
    if(r.tri.lastVS==digest("63c2b29c9eb3c9e2c80f95722c267772")&&
       r.tri.lastPS==digest("6dffd316786bedf4db064b09dd836f88"))r.planet.diskDraw=true;
@@ -191,40 +187,16 @@ struct Router {
      (r.tri.lastPS==digest("7931ab1a213233091bb0bded33ab4b50")||
       r.tri.lastPS==digest("f80dfe30442fc47605997a2609d23a4b")||
       r.tri.lastPS==digest("3f8788248a2a09f9d6d09a5d116cd20f"));
-   if(sample){
-    if(terrain)++sample->terrain;
-    if(instances>1)++sample->instanced;
-    if(!uv)++sample->unmapped;
-    else if(r.tri.data[7]==256)++sample->constant;
-    else if(r.tri.data[7]==512)++sample->layered;
-    else ++sample->ordinary;
-   }
    r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),terrain);
    auto gs=variant(uv,vs.Get());
 
-   bool captured;
-   if(sample){
-    auto timed=[&](){auto a=PipelineProbe::now();original();auto b=PipelineProbe::now();
-     sample->cpu[PipelineProbe::draw]+=b-a;tick+=b-a;};
-    captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,timed,uv);
-    auto n=PipelineProbe::now();sample->cpu[PipelineProbe::setup]+=n-tick;tick=n;
-   }else captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
-   if(captured&&sample&&r.probe.count%PipelineProbe::blockSize==0){
-    auto tag=[](const Digest& h){return UINT(h[0])<<24|UINT(h[1])<<16|UINT(h[2])<<8|h[3];};
-    r.spans.push_back({r.stream.count/3,sample->draws,terrain?1u:instances>1?2u:!uv?3u:4u,tag(r.tri.lastVS),tag(r.tri.lastPS)});
-   }
+   bool captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
    if(!captured)reject();
    else if(r.full&&(!uv||r.tri.data[7]==256)){
     const UINT n=vertices/3*instances;
     r.tri.ranges.add(r.stream.count/3-n,n,uv?r.tri.data[0]:~0u);
    }else if(uv){
     if(!r.tri.defer())r.tri.finish(r.c.Get(),r.stream.idSource.Get());
-  if(sample){
-     sample->cpu[PipelineProbe::bake]+=PipelineProbe::now()-tick;++sample->bakes;
-     auto& m=r.tri;
-     if(m.data[6])sample->texels+=m.footprint(m.data[2],m.data[3]);
-     if(m.data[7]==512)for(auto& l:m.pending){++sample->layers;sample->texels+=m.footprint(l.w,l.h);}
-    }
    }
   }else{
    if(lateTarget&&state==overlay)r.panels.captureLate(r.c.Get(),lateTarget.Get());
@@ -425,19 +397,10 @@ struct Router {
  void seal(){
   if(state!=geometry||!r.stream.count)return reject();
   if(r.full){
-   auto p=r.probe.active;auto tick=p?PipelineProbe::now():0;
    r.tri.publishLinks(r.c.Get(),r.stream.idSource.Get());
-   if(p){
-    p->cpu[PipelineProbe::bake]+=PipelineProbe::now()-tick;
-    p->merged=r.tri.combined;p->deferred=UINT(r.tri.deferred.size());
-    p->cached=r.tri.savedTexels;p->staticRuns=UINT(r.tri.ranges.current.size());
-    p->reused=r.tri.ranges.reused;p->emitted=r.tri.ranges.dispatches;
-   }
   }
-  r.probe.mark(PipelineProbe::seal);
   r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),false);
   r.inputs(surfaces[1].Get(),{surfaces[0],surfaces[2],surfaces[3]});state=lit;
-  r.probe.mark(PipelineProbe::inputs);
  }
  void phase(int j){
   if(j>=0&&!r.panels.snapshot(r.c.Get(),j,surfaces[3].Get()))reject();
