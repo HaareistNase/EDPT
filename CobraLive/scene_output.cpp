@@ -57,6 +57,42 @@ thread_local bool held=true;
 thread_local feed::LightModes lightModes;
 thread_local bool aaEnabled=true,aaHeld=false;
 thread_local bool showStatus=false,statusHeld=false;
+// Read once per presentation thread. Only a changed preference triggers disk I/O.
+struct Preferences {
+ wchar_t path[MAX_PATH]{};
+ unsigned saved=0;
+ static unsigned current() noexcept {
+  return unsigned(aaEnabled)|(unsigned(lightModes.reduced)<<1)|(unsigned(showStatus)<<2);
+ }
+ Preferences() noexcept {
+#ifdef PRESENTER_TEST
+  DWORD n=GetEnvironmentVariableW(L"EDPT_TEST_INI",path,MAX_PATH);
+  if(!n||n>=MAX_PATH){path[0]=0;return;}
+#else
+  DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",path,MAX_PATH);
+  if(!n||n+sizeof(L"\\EDPT.ini")/sizeof(wchar_t)>MAX_PATH){path[0]=0;return;}
+  wcscat_s(path,L"\\EDPT.ini");
+#endif
+  auto read=[this](const wchar_t* key,bool fallback){
+   wchar_t value[4]{};
+   GetPrivateProfileStringW(L"Display",key,L"",value,4,path);
+   return !wcscmp(value,L"1")?true:!wcscmp(value,L"0")?false:fallback;
+  };
+  aaEnabled=read(L"AntiAliasing",true);
+  lightModes.reduced=read(L"ReducedShadows",true);
+  showStatus=read(L"StatusBars",false);
+  saved=current();
+ }
+ void saveChanges() noexcept {
+  const unsigned now=current();
+  if(now==saved||!path[0])return;
+  saved=now; // Never retry failed writes every frame.
+  wchar_t values[96]{};
+  swprintf_s(values,L"AntiAliasing=%d%cReducedShadows=%d%cStatusBars=%d%c",
+             int(aaEnabled),0,int(lightModes.reduced),0,int(showStatus),0);
+  WritePrivateProfileSectionW(L"Display",values,path);
+ }
+};
 thread_local bool busy=false,failedDX12=false;
 }
 Router* sceneFixture() noexcept{
@@ -80,6 +116,7 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   DXGI_SWAP_CHAIN_DESC sc{};
   result=S_OK;
   if(FAILED(source->GetDesc(&sc))||!sc.OutputWindow)return !choice.manualDX11;
+  static thread_local Preferences prefs;
   lightModes.update((GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
                     (GetAsyncKeyState(VK_F8)&0x8000)!=0,(GetAsyncKeyState(VK_F10)&0x8000)!=0,
                     GetForegroundWindow()==sc.OutputWindow);
@@ -89,6 +126,7 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
   if(statusDown&&!statusHeld&&GetForegroundWindow()==sc.OutputWindow)showStatus=!showStatus;
   statusHeld=statusDown;
+  prefs.saveChanges();
   bool f6=(GetAsyncKeyState(VK_F6)&0x8000)!=0;
   bool toggle=f6&&!held&&GetForegroundWindow()==sc.OutputWindow&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
   held=f6;

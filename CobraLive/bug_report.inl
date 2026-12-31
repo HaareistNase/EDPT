@@ -15,7 +15,7 @@ static void bugReport(IDXGISwapChain* chain,const DXGI_SWAP_CHAIN_DESC& sc,Route
   DWORD len=GetTempPathW(1024,path);if(!len||len>=900)return;
   wcscat_s(path,name);if(_wfopen_s(&f,path,L"wbx"))return;
  }
- fprintf(f,"EDPT v0.5 Path78-AA | manual snapshot UTC %04u-%02u-%02u %02u:%02u:%02u\n",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);
+ fprintf(f,"EDPT v0.51 Path78-AA | manual snapshot UTC %04u-%02u-%02u %02u:%02u:%02u\n",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);
  fprintf(f,"output=%ux%u format=%u windowed=%u buffers=%u samples=%u flags=%08x\n",
   sc.BufferDesc.Width,sc.BufferDesc.Height,unsigned(sc.BufferDesc.Format),unsigned(sc.Windowed),sc.BufferCount,sc.SampleDesc.Count,sc.Flags);
  fprintf(f,"route=%s manualDX11=%d navigationMap=%d failedDX12=%d session=%d aa=%d reduced=%d ambient=%d status=%d\n",

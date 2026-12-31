@@ -1,18 +1,18 @@
-# EDPT v0.5 · Licht und Schatten für Elite Dangerous Odyssey
+# EDPT v0.51 · Licht und Schatten für Elite Dangerous Odyssey
 
 **EDPT ist ein experimenteller Hybridrenderer für Windows x64.** Er nutzt die Szene, die Elite gerade für deine Kamera vorbereitet, und berechnet die Beleuchtung vieler Oberflächen auf der Grafikkarte neu. Dazu kombiniert er die DirectX-11-Ausgabe des Spiels mit DirectX 12 und hardwarebeschleunigtem Raytracing (DXR). Du kannst im laufenden Spiel mit **Strg+F6** zwischen der normalen Darstellung und EDPT wechseln.
 
-## Installation von EDPT v0.5
+## Installation von EDPT v0.51
 
-Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.5/EDPT-0.5-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
+Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.51/EDPT-0.51-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
 
-1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.5/EDPT-0.5-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.5-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
+1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.51/EDPT-0.51-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.51-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
 2. Öffne in Steam die lokalen Dateien von Elite Dangerous und darin `Products\elite-dangerous-odyssey-64`. Bei anderen Bibliotheken oder Launchern suche den Ordner mit **EliteDangerous64.exe**.
 3. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere ausschließlich die neue **dxgi.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
 
    `D:\Games\Steam\steamapps\common\Elite Dangerous\Products\elite-dangerous-odyssey-64\dxgi.dll`
 
-4. Starte Odyssey wie gewohnt. Drücke im aktiven Spielfenster **Strg+F6**. EDPT startet mit Kantenglättung, reduzierter Schattenabtastung und Umgebungslicht. Die Statusbalken sind ausgeblendet. Mit **Strg+F9** kannst du die Ausgabe prüfen.
+4. Starte Odyssey wie gewohnt. Drücke im aktiven Spielfenster **Strg+F6**. Beim ersten Start läuft EDPT mit Kantenglättung, reduzierter Schattenabtastung und Umgebungslicht. Die Statusbalken sind ausgeblendet. Mit **Strg+F9** kannst du die Ausgabe prüfen.
 5. Für Updates wiederhole die Schritte mit der neuen DLL. Zur Deinstallation beende Spiel und Launcher, entferne die EDPT-DLL und stelle gegebenenfalls die vorherige DLL wieder her. Berichte kannst du separat löschen. Ändere keine Windows-Systemdateien.
 
 ## Was sieht man davon?
@@ -38,7 +38,7 @@ Elite bestimmt weiterhin, welche Objekte es zum Zeichnen einreicht. EDPT kennt n
 
 ## Was lässt sich einstellen?
 
-- **Strg+F5** schaltet die standardmäßig aktive Kantenglättung. Der räumliche Filter glättet Kanten im aktuellen Bild. Die Auswahl bleibt beim Umschalten während der Sitzung erhalten.
+- **Strg+F5** schaltet die standardmäßig aktive Kantenglättung. Der räumliche Filter glättet Kanten im aktuellen Bild. Die Auswahl bleibt über Neustarts hinweg erhalten.
 - **Strg+F6** wechselt zwischen der normalen DX11-Darstellung und EDPT. Das Spiel startet in DX11. Nach dem Wechsel zu EDPT gibt es keinen automatischen Rücksprung bei einem Fehler. Für erkannte Galaxie-, System- und Orrery-Karten verwendet EDPT vorübergehend DX11, auch aus den Carrier-Diensten. Beim Schließen gilt wieder die vorherige Auswahl.
 - **Strg+F8** schaltet die reduzierte Schattenabtastung. Sie ist anfangs aktiv. Bei der Sonne nutzt sie im Grundmuster abhängig vom Bildpunkt zwei oder drei Proben statt fünf. Auch lange Leuchten werden sparsamer abgetastet. Beim Vergleich lohnt sich ein Blick auf schmale Schatten und weiche Übergänge.
 - **Strg+F10** schaltet das Umgebungslicht samt Bodenanteil und zugehörigem Glanz. Es ist anfangs aktiv. Vergleiche die sonnenabgewandte Seite eines Gebäudes oder die Unterseite deines Schiffs.
@@ -60,6 +60,10 @@ Bei einzelnen Kamerapositionen oder bei einer unvollständigen Bildfolge kann da
 
 EDPT ist ein unabhängiges experimentelles Projekt. Elite Dangerous Odyssey und die Spieldaten sind separat erforderlich. Das Paket enthält den Renderer, die Dokumentation und die zugehörigen Lizenzhinweise.
 
+## Gespeicherte Schalter ab v0.51
+
+Strg+F5 (Kantenglättung), Strg+F8 (reduzierte Schattenabtastung) und Strg+F9 (Statusbalken) gelten auch nach dem Neustart. Beim Umschalten schreibt EDPT die drei Werte in `%LOCALAPPDATA%\EDPT.ini` im Abschnitt `[Display]`. Für die Standardwerte beende das Spiel und lösche diese Datei. Ohne Schreibzugriff bleiben Änderungen nur für die Sitzung erhalten. Strg+F6 und Strg+F10 starten weiterhin mit DX11 und aktiviertem Umgebungslicht.
+
 ## Fehler melden mit Strg+F11
 
 Drücke **Strg+F11** einmal, während der Fehler sichtbar ist und das Spiel den Fokus hat. Halten erzeugt keine Serie. Suche neben EliteDangerous64.exe nach `EDPT-bug-JJJJMMTT-HHMMSS-mmm.log` (UTC). Falls dort kein Schreiben möglich ist, prüfe `%TEMP%`. Ohne Schreibrechte an beiden Orten entsteht keine Datei.
@@ -72,4 +76,4 @@ Prüfe den Inhalt vor der Weitergabe. Füge bei einem [GitHub-Issue](https://git
 
 ## Quellen und Entwicklung
 
-Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.5/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.5/BUILD.md).
+Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.51/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.51/BUILD.md).

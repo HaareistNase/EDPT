@@ -1,4 +1,4 @@
-# EDPT v0.5 bauen
+# EDPT v0.51 bauen
 
 Die folgenden Befehle gelten für die x64 Native Tools Command Prompt von Visual Studio 2022 mit C++ und Windows SDK. cl, link, cmake, nmake, git, fxc und dxc müssen verfügbar sein. RenderDoc mit renderdoc_app.h unter C:\Program Files\RenderDoc installieren oder INCLUDE ergänzen.
 
@@ -29,3 +29,10 @@ Im selben Terminal nach erfolgreichem Build ausführen. Für den Grafiktest sind
     check_fullscreen.exe
 
 Alle Tests müssen mit Exitcode 0 enden. Sie prüfen Kartenwechsel, Lichtmodi und eine simulierte Vollbild-Swapchain mit echten Grafikgeräten, AA-Vorgabe, ausgeblendete Statusbalken sowie das Verhalten bei abgelehnten Bildern und fehlgeschlagenem Start. Erwartet werden zwei manuelle EDPT-bug-Dateien, eine mit state=4 und eine mit failedDX12=1. Die Tests ersetzen keinen Flug im Spiel.
+
+Für den Neustarttest verwende eine neue Testdatei. Beide Aufrufe müssen Exitcode 0 liefern. Der zweite Prozess prüft die gespeicherten Schalter sowie die unveränderten Startwerte für DX11 und Umgebungslicht.
+
+    set "EDPT_TEST_INI=%CD%\test-%RANDOM%-%RANDOM%.ini"
+    check_fullscreen.exe save
+    check_fullscreen.exe load
+    set "EDPT_TEST_INI="

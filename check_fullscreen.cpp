@@ -5,7 +5,8 @@
 #include <d3d11_4.h>
 #include <dxgi.h>
 static bool reportKey=false,pressed=false,filterKey=false;
-SHORT testKey(int key){return reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
+static bool settingsKeys=false;
+SHORT testKey(int key){return settingsKeys&&(key==VK_CONTROL||key==VK_F5||key==VK_F8||key==VK_F9||key==VK_F10)?SHORT(0x8000): reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
 #define GetAsyncKeyState testKey
 #define GetForegroundWindow GetDesktopWindow
 #include "CobraLive/scene_output.cpp"
@@ -37,7 +38,7 @@ struct Chain:IDXGISwapChain{
  HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override{return E_NOTIMPL;}
  HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT*) override{return E_NOTIMPL;}
 };
-int main(){
+int main(int argc,char** argv){
  Chain chain;chain.sc.OutputWindow=GetDesktopWindow();chain.sc.Windowed=FALSE;
  chain.sc.BufferDesc.Width=1920;chain.sc.BufferDesc.Height=1080;
  GPU(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&chain.device,nullptr,nullptr));
@@ -48,6 +49,15 @@ int main(){
   pressed=key;
   return scenePresent(&chain,1,0,hr)==suppressed&&SUCCEEDED(hr);
  };
+ if(argc==2){
+  if(!expect(false,false))return 23;
+  if(!strcmp(argv[1],"save")){
+   if(!aaEnabled||!lightModes.reduced||showStatus)return 24;
+   settingsKeys=true;
+   if(!expect(false,false)||!expect(false,false)||lightModes.ambient)return 25;
+  }else if(!lightModes.ambient||!choice.manualDX11)return 26;
+  return aaEnabled||lightModes.reduced||!showStatus?27:0;
+ }
  // Only verified frames should reach Present after selecting DX12.
  if(!expect(false,false)||!expect(true,true)||!sceneFixture())return 1;
  auto route=sceneFixture();if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
