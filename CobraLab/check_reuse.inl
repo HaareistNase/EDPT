@@ -54,6 +54,12 @@
    m.begin();m.metal=makeView(usage);m.color=makeView(usage);
    auto key=TriangleMaterials::Key{m.metal.Get(),m.color.Get(),nullptr,false};
    TriangleMaterials::Tile tile{0,0,2,2,m.metal,m.color,{}};
+   auto mark=[&](auto& view){
+    ComPtr<ID3D11Resource> res;view->GetResource(&res);
+    ComPtr<ID3D11Texture2D> tex;GPU(res.As(&tex));D3D11_TEXTURE2D_DESC desc;tex->GetDesc(&desc);
+    return m.writes.observe(res.Get(),desc);
+   };
+   tile.metalStamp=mark(m.metal);tile.colorStamp=mark(m.color);
    m.building=&m.tiles.emplace(key,tile).first->second;m.data={0,0,2,2,0,1,1,0};
    auto building=m.building;m.building=nullptr;
    selectKernel(true);finish();auto ref=read(m.atlas.texture.Get(),5);selectKernel(false);

@@ -8,7 +8,7 @@ RWTexture2D<float4> planetOut : register(u0);
 [numthreads(8,8,1)]
 void extractPlanet(uint2 p : SV_DispatchThreadID) {
     uint2 extent;planetOut.GetDimensions(extent.x,extent.y);
-    if(any(p>=extent))return;
+    extent.y--;if(any(p>=extent))return;
     float3 hdr = current[p];
     uint s = stencilMap[p].y;
     // Surface stencil 0x10 survives the cloud pass, which may set bit 0x04.

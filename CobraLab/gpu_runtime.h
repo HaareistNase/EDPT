@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <vector>
 #include <exception>
 #include "triangle_material.h"
 #include "gpu_draw.h"
@@ -12,6 +13,11 @@ namespace feed {
 // One immediate-context producer and one direct queue on the same adapter.
 struct Runtime {
   PipelineProbe probe;
+ bool optimizeMaterials() const noexcept {
+  return true; // Both paths retain the Path77 material cache.
+ }
+  struct DrawRange {UINT end,draw,kind,vsTag,psTag;};
+  std::vector<DrawRange> spans;
   HdrPair pair;
  ComPtr<ID3D11Buffer> viewportCB;
  Timeline sync;
@@ -37,6 +43,8 @@ struct Runtime {
  Commands commands[FrameTimes::slots];
  ComPtr<ID3DDeviceContextState> isolated;
  UINT64 done=0;
+ UINT pendingVertices=0;
+ bool stable=false;
  UINT reusableVertices=0,comparisonDelay=0;
  bool full=false,active=false,materials=false;
  void init(ID3D11Device5* a,ID3D11DeviceContext4* ctx,ID3D12Device5* d,ID3D12CommandQueue* q,ID3DBlob* convert,ID3DBlob* isolate,ID3DBlob* cluster,ID3DBlob* decoder){
@@ -50,7 +58,7 @@ struct Runtime {
   sync.init(a,d);stream.init(a,d,full?4096:4,convert);
   albedo.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
   hud.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
-  if(full)sky.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
+  if(full)sky.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET);
   if(full){
    cones.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
    GPU(a->CreateRenderTargetView(cones.texture.Get(),nullptr,&coneTarget));
@@ -62,7 +70,7 @@ struct Runtime {
   lights.init(a,d);
   if(full)grid.init(a,lights,cluster,decoder);
   if(full)panels.init(a,preFlare,glare,sky,isolate);
-  if(full)planet.init(a,d,panels.fallbackSky.Get());
+  if(full)planet.init(a,d,panels.planetScratch.Get());
   if(full){
    tri.init(a,d,isolate);
    GPU(a->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,&tri.bakeState));
@@ -107,7 +115,7 @@ struct Runtime {
   probe.mark(PipelineProbe::geometry);
   hasHeadlight=hasCones=hasFlare=false;planet.begin();
   tri.begin();
-  grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;panels.begin();materials=false;active=true;
+  grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;spans.clear();panels.begin();materials=false;active=true;
  }
  void inputs(ID3D11Texture2D* base,const std::array<ComPtr<ID3D11Texture2D>,3>& maps){
   if(!active||materials)throw std::logic_error("material order");
@@ -139,23 +147,23 @@ struct Runtime {
   UINT layers,lights;
   long long qpc;
   PTP_WORK work=nullptr;
-  bool threaded=false,reuse=false;
-  bool use70()const{return rt.probe.active&&rt.probe.active->path==70;}
-  void render(ID3D12GraphicsCommandList4* l,bool a){
-   rt.renderer.record(l,rt.stream,layers,a,reuse&&!a);
+  bool threaded=false,reuse=false,paired=false,baseline=false;
+
+  void render(ID3D12GraphicsCommandList4* l){
+   rt.renderer.record(l,rt.stream,layers,reuse,baseline);
   }
   long long retireTicks=0,recordTicks=0;
   std::exception_ptr failure;
   void record(){
    auto& ts=rt.renderer.times;
-   const bool a=use70();
+
    ts.current=UINT((rt.done/2)%FrameTimes::slots);
    auto start=qpc?PipelineProbe::now():0;
    rt.retire(ts.current);
    auto middle=qpc?PipelineProbe::now():0;
    auto& cmd=rt.commands[ts.current];
    GPU(cmd.alloc->Reset());GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
-   // The alternate path runs before starting the selected path's timestamps.
+   // Validate the selected material path against its own fresh AS.
    // Both use this one set of captured inputs and the same feature flags.
    auto& pair=rt.pair;
    bool check=rt.probe.active&&!rt.probe.native&&rt.probe.count%PipelineProbe::blockSize==0;
@@ -164,14 +172,14 @@ struct Runtime {
     check=pair.init(rt.renderer.device.Get(),rt.renderer.hdr.Get());
    }
    if(check){
-    render(cmd.list.Get(),!a);
+    render(cmd.list.Get());
     pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),0);
    }
    ts.begin(rt.stream.count,lights,rt.lightBits,qpc);
-   render(cmd.list.Get(),a);
+   render(cmd.list.Get());
    if(check){
     pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),1);
-    pair.owner=int(ts.current);pair.row=rt.probe.count;pair.key=qpc;
+    paired=true;pair.owner=int(ts.current);pair.row=rt.probe.count;pair.key=qpc;
    }
    GPU(cmd.list->Close());
    if(qpc){retireTicks=middle-start;recordTicks=PipelineProbe::now()-middle;}
@@ -184,7 +192,14 @@ struct Runtime {
    auto& cmd=rt.commands[rt.renderer.times.current];
    GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
    reuse=true;
-   render(cmd.list.Get(),false);
+   render(cmd.list.Get());
+   if(paired){
+    // Validate the previous AS against a fresh build of the same capture.
+    rt.pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),0);
+    reuse=false;
+    render(cmd.list.Get());
+    rt.pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),1);
+   }
    GPU(cmd.list->Close());
   }
   void start(){
@@ -207,15 +222,31 @@ struct Runtime {
   ComPtr<ID3DDeviceContextState> prev;
   c->SwapDeviceContextState(isolated.Get(),&prev);
   c->CSSetConstantBuffers(3,1,viewportCB.GetAddressOf());
-  RecordJob job{*this,UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|lightBits,
+  const bool ground=planet.terrainReady&&planet.ready;
+  RecordJob job{*this,UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|lightBits,
                 grid.count,probe.active?probe.active->at:0};
-  // Keep the worker on the normal Path70 schedule. Skip even the GPU
-  // comparison if the previous consumer is still in flight.
-  const bool compare=stream.checked&&stream.count==reusableVertices&&!comparisonDelay&&!job.use70()
-      &&(!probe.active||probe.count%PipelineProbe::blockSize!=0)
-      &&sync.second->GetCompletedValue()==done;
+  // The retired sample is a scheduling hint only. Never reuse from it.
+  const bool adaptive=true; // Same exact reuse policy on both sides.
+  const bool eligible=stream.checked&&stream.count==reusableVertices;
+  if(!adaptive||!eligible){pendingVertices=0;stable=false;}
+  if(adaptive&&eligible&&pendingVertices){
+   UINT old=~0u;
+   if(pendingVertices!=stream.count)pendingVertices=0;
+   else if(stream.identical(c.Get(),old)){stable=true;pendingVertices=0;}
+   else if(old!=~0u){pendingVertices=0;comparisonDelay=31;}
+  }
+  const bool checkFrame=probe.active&&!probe.native&&probe.count%PipelineProbe::blockSize==0;
+  if(adaptive&&checkFrame){pendingVertices=0;comparisonDelay=0;}
+  const bool compare=eligible&&!comparisonDelay&&!pendingVertices
+      &&(adaptive||!checkFrame)
+      &&(adaptive||sync.second->GetCompletedValue()==done);
+  if(probe.active){
+   probe.active->ground=ground;
+   probe.active->reason=!stream.checked?1:!eligible?2:pendingVertices?3:comparisonDelay?4:5;
+  }
   reusableVertices=0;
   if(comparisonDelay)--comparisonDelay;
+  job.baseline=probe.active && probe.active->path==77;
   job.start();
   probe.mark(PipelineProbe::grid);
   if(full)grid.publish(c.Get(),(lightBits&32)!=0);
@@ -225,7 +256,7 @@ struct Runtime {
   ID3D11ShaderResourceView* lens=full&&grid.count?grid.view.Get():nullptr;
   c->CSSetShaderResources(11,1,&lens);
   if(full)c->CSSetUnorderedAccessViews(3,1,tri.coords.GetAddressOf(),nullptr);
-  stream.publish(c.Get(),compare);
+  stream.publish(c.Get(),compare,full&&optimizeMaterials()?&tri.ranges:nullptr);
   ID3D11UnorderedAccessView* clearUV=nullptr;c->CSSetUnorderedAccessViews(3,1,&clearUV,nullptr);
   lens=nullptr;
   c->CSSetShaderResources(11,1,&lens);
@@ -242,14 +273,26 @@ struct Runtime {
   GPU(c->Signal(sync.first.Get(),done+1));split(PipelineProbe::signalCpu);c->Flush();
   split(PipelineProbe::flush);
   job.join();
-  // Only a completed producer for THIS submission can prove equality.
-  // Never poll, flush again, or use a stale result. The closed fallback
-  // list has not been submitted. Replace it only on a proven match.
+  // Only a successful Map of this submission can elide BLAS and TLAS.
+  // Wait only after an exact hit or for a dedicated HDR validation frame.
   if(compare){
    UINT dirty=~0u;
-   if(sync.second->GetCompletedValue()==done+1 && stream.identical(c.Get(),dirty)){
+   if((adaptive||sync.second->GetCompletedValue()==done+1)
+      &&stream.identical(c.Get(),dirty,adaptive&&(stable||job.paired))){
     job.replaceWithReuse();
-   }else comparisonDelay=dirty==~0u?63:31;
+    stable=adaptive;
+   }else{
+    stable=false;
+    if(adaptive&&dirty==~0u)pendingVertices=stream.count;
+    else comparisonDelay=dirty==~0u?63:31;
+   }
+   if(sample&&dirty!=~0u){
+    sample->reason=dirty?6:7;sample->dirtyRows=dirty;sample->witness=stream.witness;
+    if(dirty)for(const auto& span:spans)if(span.end>=stream.witness){
+     sample->drawId=span.draw;sample->kind=span.kind;
+     sample->vsTag=span.vsTag;sample->psTag=span.psTag;break;
+    }
+   }
   }
   split(PipelineProbe::joinCpu);
   if(sample){

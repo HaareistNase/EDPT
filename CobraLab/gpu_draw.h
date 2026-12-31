@@ -4,7 +4,7 @@
 #include "gpu_times.h"
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
-#include "feed_generated/station70.h"
+#include "feed_generated/station77.h"
 #endif
 namespace feed {
 struct Renderer {
@@ -13,7 +13,7 @@ struct Renderer {
  ComPtr<ID3D12Device5> device;
  ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
- ComPtr<ID3D12PipelineState> pipeline,baselinePS;
+ ComPtr<ID3D12PipelineState> pipeline,reference77;
  ComPtr<ID3D12DescriptorHeap> heap;
  D3D12_RAYTRACING_GEOMETRY_DESC geo{};
  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bottom{},top{};
@@ -110,12 +110,12 @@ struct Renderer {
 #endif
   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pipeline)));
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
-  pd.CS={stationShader70,sizeof(stationShader70)};
-  GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&baselinePS)));
+  pd.CS={station77Shader,sizeof(station77Shader)};
+  GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&reference77)));
 #endif
  }
  #include "reference66.inl"
- void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers,bool baseline=false,bool reuse=false){
+ void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers,bool reuse=false,bool baseline=false){
   times.stamp(l,0);
   if(!s.count||s.count%3||s.count>maxVertices)throw std::invalid_argument("invalid geometry");
   auto transition=[&](ID3D12Resource* res,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){
@@ -150,7 +150,7 @@ struct Renderer {
   }
   times.stamp(l,2);
   l->SetComputeRootSignature(root.Get());
-  l->SetPipelineState(baseline&&baselinePS?baselinePS.Get():pipeline.Get());
+  l->SetPipelineState(baseline&&reference77?reference77.Get():pipeline.Get());
   l->SetDescriptorHeaps(1,heap.GetAddressOf());
   l->SetComputeRoot32BitConstant(3,layers,0);
   l->SetComputeRootShaderResourceView(0,tlas->GetGPUVirtualAddress());

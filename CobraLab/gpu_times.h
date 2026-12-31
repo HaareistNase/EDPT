@@ -49,7 +49,7 @@ struct FrameTimes {
   wchar_t file[1024]{};
   DWORD len=GetModuleFileNameW(nullptr,file,1024);if(!len||len>=1024)return;
   auto p=wcsrchr(file,L'\\');if(!p||p-file>990)return;
-  wcscpy_s(p+1,1024-(p+1-file),L"EDPT-gpu72.tsv");
+  wcscpy_s(p+1,1024-(p+1-file),L"EDPT-gpu78.tsv");
   FILE* f=nullptr;if(_wfopen_s(&f,file,L"ab"))return;
   fprintf(f,"qpc\ttick_ms\tvertices\tlights\tflags\tcopy_ms\tas_ms\ttrace_ms\n");
   for(UINT j=0;j<used;j++){

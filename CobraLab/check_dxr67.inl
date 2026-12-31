@@ -2,7 +2,6 @@
   auto& renderer=run->renderer;
   D3D12_COMPUTE_PIPELINE_STATE_DESC ps{renderer.root.Get(),{hit67,sizeof(hit67)}};
   renderer.pipeline.Reset();GPU(d->CreateComputePipelineState(&ps,IID_PPV_ARGS(&renderer.pipeline)));
-  renderer.baselinePS=renderer.pipeline;
   // Two overlapping planes with different materials, partial coverage and holes.
   UINT side=frameWidth==3840?1024:128;
   run->stream.count=side*side*12;
@@ -105,9 +104,9 @@
    int totals[2]={},pairs=0;
    for(UINT i=0;i<600;i++){
     auto& r=ab.rows[i];
-    if(!r.valid||r.block!=1+i/50||r.warm!=(i%50<5)||r.path!=((i/50%4==0||i/50%4==3)?70u:72u))return 105;
+    if(!r.valid||r.block!=1+i/50||r.warm!=(i%50<5)||r.path!=((i/50%4==0||i/50%4==3)?77u:78u))return 105;
     if(i%50==0){if(r.different!=0)return 106;++pairs;}
-    if(!r.warm)++totals[r.path==72?1:0];
+    if(!r.warm)++totals[r.path==78?1:0];
     if(std::count_if(times.rows,times.rows+600,[&](auto& g){return g.qpc==r.at;})!=1)return 107;
    }
    if(totals[0]!=270||totals[1]!=270||pairs!=12)return 108;

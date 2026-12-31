@@ -14,12 +14,13 @@ int main(){
   sc.BufferDesc.Width=1920;sc.BufferDesc.Height=1080;
   std::unique_ptr<Fake> out;
   assert(!route.native(false,true));
-  assert(!feed::startScene(out,&sc,route)&&out&&!route.manualDX11);
+  assert(feed::startScene(out,&sc,route)&&out&&!route.manualDX11);
   assert(route.native(false,true));out.reset();
   for(UINT flags:{0u,1u}){
    sc.Flags=flags;sc.BufferDesc.Width=0;
    assert(!route.native(false,true));
-   assert(!feed::startScene(out,&sc,route)&&!out&&route.manualDX11);
+   assert(feed::startScene(out,&sc,route)&&!out&&!route.manualDX11);
+   assert(route.native(false,true));
   }
  }
 

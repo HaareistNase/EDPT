@@ -16,8 +16,11 @@ struct Events {
  ~Events(){if(live.lock()==lifetime)current=nullptr;}
  static bool owns(ID3D11DeviceContext* c){return !live.expired()&&current&&current->r.c.Get()==c;}
  static void beforeWrite(ID3D11DeviceContext* c,ID3D11Resource* dst) noexcept{
-  if(!owns(c)||current->state!=Router::geometry)return;
+  if(!owns(c)){TextureWrites::external(dst);return;}
   auto& r=current->r;auto& m=r.tri;
+  // Content can change between draws, after geometry, or between frames.
+  m.writes.write(dst);
+  if(current->state!=Router::geometry)return;
   if(m.flushing||m.jobs.empty()||(dst&&!m.reads.contains(dst)))return;
   try{m.flushBatch(r.c.Get(),r.stream.idSource.Get());}
   catch(...){current->reject();}
@@ -26,6 +29,8 @@ struct Events {
   if(!owns(c))return;
   auto& m=current->r.tri;
   if(m.batching&&!m.jobs.empty()&&!batchWritesTracked(c)){current->reject();return;}
+  if(current->state==Router::waiting)
+   m.writes.enable(batchWritesTracked(c)&&current->r.optimizeMaterials());
   try{current->bindings();}catch(...){current->reject();}
  }
  static void unsupported(ID3D11DeviceContext* c) noexcept{
@@ -38,6 +43,7 @@ struct Events {
    const bool tracked=batchWritesTracked(c);
    if(m.batching&&!tracked&&!m.jobs.empty())current->reject();
    m.batching=tracked;
+   m.writes.enable(tracked&&current->r.optimizeMaterials());
   }
   if(current->effects.recording)current->effects.observe(c,n,instances,UINT(current->state));
   bool sent=false;

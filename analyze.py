@@ -29,7 +29,7 @@ def analyze(rows, gpu):
     checks = [r for i,r in enumerate(rows) if i%50==0 and r['valid'] and r['hdr_diff_pixels']>=0]
     diff = sum(r['hdr_diff_pixels'] for r in checks)
     print(f"DX12 {len(valid)}/600 valid, HDR pairs {len(checks)}/12, differing pixels {diff:.0f}")
-    groups={70:[],72:[]}
+    groups={77:[],78:[]}
     reasons=[]
     if len(rows)!=600 or len(valid)!=600:
         reasons.append('incomplete capture')
@@ -37,7 +37,7 @@ def analyze(rows, gpu):
         reasons.append('HDR check missing or mismatch')
     if len({r['flags'] for r in rows})!=1:
         reasons.append('light modes changed')
-    if any((r['path'],r['block'],r['warmup'])!=((70,72,72,70)[i//50%4],i//50+1,int(i%50<5)) for i,r in enumerate(rows)):
+    if any((r['path'],r['block'],r['warmup'])!=((77,78,78,77)[i//50%4],i//50+1,int(i%50<5)) for i,r in enumerate(rows)):
         reasons.append('unexpected schedule')
     for r in valid:
         if r['warmup'] or r['path'] not in groups:
@@ -51,12 +51,18 @@ def analyze(rows, gpu):
         r['material_cpu']=r['capture_cpu']+r['bake_cpu']
         r['signal_flush']=r['signal_cpu']+r['flush_cpu']
         r['record_ms']=r['record_us']/1000
+        r['requested']=r['texels']+r['cached_texels']
+        r['hit_pct']=100*r['cached_texels']/max(1,r['requested'])
         groups[r['path']].append(r)
     a,b=groups.values()
     print('Measured frames',len(a),len(b))
     print('Resolution',int(rows[0]['width']),'x',int(rows[0]['height']))
-    if b:
-        print('Path72 AS reuse',sum(int(r['as_reused']) for r in b),'/',len(b))
+    for path,g in groups.items():
+        print(f'Path{path} AS reuse',sum(int(r['as_reused']) for r in g),'/',len(g))
+    for row in checks:
+        if 'as_state' in row:
+            print('Block %d ground=%d AS=%d dirty rows=%d triangle=%d draw=%d kind=%d VS=%08x PS=%08x' %
+                  tuple(int(row[k]) for k in ('block','ground','as_state','dirty_rows','triangle1','draw1','kind','vs_tag','ps_tag')))
     if len({(r['width'],r['height']) for r in rows})!=1:
         reasons.append('resolution changed')
     if not a or not b:
@@ -68,7 +74,7 @@ def analyze(rows, gpu):
         reasons.append('worker fallback or unexpected recording mode')
     def avg(group,k):
         return mean(r[k] for r in group)
-    print('Metric                      Path70          Path72        B-A')
+    print('Metric                      Path77          Path78        B-A')
     def report(name,x,y):
         print(f'{name:20s}{x:16.4f}{y:16.4f}{y-x:+12.4f}')
     report('FPS',*[1000/avg(g,'frame_ms') for g in (a,b)])
@@ -95,7 +101,7 @@ def analyze(rows, gpu):
             print(f'Path{path} spike interval: {gap} frames ({n}/{len(gaps)} gaps)')
             if gap>1 and n>=.75*len(gaps):
                 reasons.append(f'periodic spikes Path{path}')
-    for k in ('frame_ms','vertices','lights','draws','bakes','texels','material_cpu','signal_flush','retire_cpu','record_ms','join_cpu','submit_cpu','geometry_gpu','bridge_gpu','dx12_ms','copy_ms','as_ms','trace_ms'):
+    for k in ('frame_ms','vertices','lights','draws','bakes','texels','cached_texels','requested','hit_pct','material_cpu','signal_flush','retire_cpu','record_ms','join_cpu','submit_cpu','geometry_gpu','bridge_gpu','dx12_ms','copy_ms','as_ms','trace_ms'):
         if all(k in r for r in a+b):
             report(k,avg(a,k),avg(b,k))
     for cycle in range(3):
@@ -103,19 +109,19 @@ def analyze(rows, gpu):
         if not x or not y:
             continue
         report(f'ABBA {cycle+1} frame ms',avg(x,'frame_ms'),avg(y,'frame_ms'))
-        for k in ('draws','vertices','lights','texels'):
+        for k in ('draws','vertices','lights','requested'):
             u,v=avg(x,k),avg(y,k)
             if abs(u-v)>.05*max(1,u):
                 reasons.append(f'cycle {cycle+1} {k} differs by >5%')
     if reasons:
         print('Review:',', '.join(reasons))
     else:
-        print('Path72 FPS vs Path70: %+.2f%%' % ((avg(a,'frame_ms')/avg(b,'frame_ms')-1)*100))
+        print('Path78 FPS vs Path77: %+.2f%%' % ((avg(a,'frame_ms')/avg(b,'frame_ms')-1)*100))
 
 if __name__=='__main__':
     root=Path(sys.argv[1])
-    dx={r['qpc']:r for block in blocks(root/'EDPT-gpu72.tsv') for r in block if r['qpc']}
-    logs=list(blocks(root/'EDPT-pipeline72.tsv'))
+    dx={r['qpc']:r for block in blocks(root/'EDPT-gpu78.tsv') for r in block if r['qpc']}
+    logs=list(blocks(root/'EDPT-pipeline78.tsv'))
     if not logs:
         print('No completed pipeline log')
     for i,block in enumerate(logs,1):

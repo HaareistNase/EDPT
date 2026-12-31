@@ -1,4 +1,7 @@
 cbuffer ViewportSize : register(b3) { float2 viewportPixels; };
+// One bit per 64-triangle group, not a visibility mask. Only complete
+// groups whose material never samples vertexUV can omit the UV write.
+cbuffer StaticUV:register(b4){ uint4 skipUV[683]; }
 Buffer<float2> uvIn:register(t12);
 RWTexture2D<float4> uvOut:register(u3);
 Buffer<float4> positions:register(t0);
@@ -24,7 +27,10 @@ void convert(uint2 p:SV_DispatchThreadID){
  uint i=3*(p.y*4096+p.x);
  uint capacity;positions.GetDimensions(capacity);
  if(i+2>=capacity)return;
- [unroll]for(uint j=i;j<i+3;j++)uvOut[uint2(j%4096,j/4096)]=float4(uvIn[j],positions[j].xy*(viewportPixels*float2(.5,-.5))/positions[j].w);
+ uint g=p.y*64+p.x/64;
+ [branch]if(!(skipUV[min(g/128,682u)][(g>>5)&3]&(1u<<(g&31)))){
+  [unroll]for(uint j=i;j<i+3;j++)uvOut[uint2(j%4096,j/4096)]=float4(uvIn[j],positions[j].xy*(viewportPixels*float2(.5,-.5))/positions[j].w);
+ }
  float3 a=viewPoint(i),b=viewPoint(i+1),c=viewPoint(i+2);
  // Reject the whole triangle, including triples crossing a row boundary.
  bool valid=all(isfinite(a))&&all(isfinite(b))&&all(isfinite(c))&&
@@ -33,10 +39,10 @@ void convert(uint2 p:SV_DispatchThreadID){
  uint3 d0=asuint(xyz[uint2(i%4096,i/4096)].xyz)^asuint(valid?a:0);
  uint3 d1=asuint(xyz[uint2((i+1)%4096,(i+1)/4096)].xyz)^asuint(valid?b:0);
  uint3 d2=asuint(xyz[uint2((i+2)%4096,(i+2)/4096)].xyz)^asuint(valid?c:0);
- // Every group of 4096 triangles owns one dirty word. The UV data
+ // Every group of 4096 triangles owns one dirty word. All sampled UV data
  // above is current even if all three position writes can be skipped.
  if(!any(d0|d1|d2))return;
- InterlockedOr(changed[p.y],1);
+ InterlockedMax(changed[p.y],p.x+1); // One-based witness within this 4096-triangle row.
 #endif
  xyz[uint2(i%4096,i/4096)]=float4(valid?a:0,1);
  xyz[uint2((i+1)%4096,(i+1)/4096)]=float4(valid?b:0,1);

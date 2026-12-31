@@ -5,13 +5,14 @@
 #include <map>
 #include <unordered_set>
 #include "static_links.h"
+#include "texture_writes.h"
 #include "feed_generated/delta.h"
 #include "feed_generated/grouped.h"
 #include <tuple>
 namespace feed {
 #include "variants.inl"
-// One material index per primitive. The atlas is rebuilt from the current
-// frame's bound SRVs. Only registered shader pairs are accepted.
+// One material index per primitive. Reuse only tiles whose sources, versions
+// and locations match the previous committed frame. Only registered shader pairs are accepted.
 struct TriangleMaterials {
  Shared layerAtlas,atlas,index,uv;
  ComPtr<ID3D11UnorderedAccessView> layerPixels,pixels,links,coords;
@@ -28,32 +29,34 @@ struct TriangleMaterials {
  std::vector<BakeConstants::Data> deferred;
  UINT combined=0;
  using Key=std::tuple<ID3D11ShaderResourceView*,ID3D11ShaderResourceView*,ID3D11ShaderResourceView*,bool>;
- struct Tile {UINT x,y,w,h; ComPtr<ID3D11ShaderResourceView> metal,color,detailMap;bool ready=false;};
+ TextureWrites writes;
+ struct Tile {
+  UINT x,y,w,h; ComPtr<ID3D11ShaderResourceView> metal,color,detailMap;bool ready=false;
+  TextureWrites::Stamp metalStamp{},colorStamp{};
+ };
  Tile* building=nullptr;
  std::map<Key,Tile> tiles,previousTiles;
  StaticLinks ranges;
  UINT64 savedTexels=0;
- static bool immutable(ID3D11ShaderResourceView* view){
-  ComPtr<ID3D11Resource> res;view->GetResource(&res);
-  ComPtr<ID3D11Texture2D> t;if(FAILED(res.As(&t)))return false;
-  D3D11_TEXTURE2D_DESC desc;t->GetDesc(&desc);
-  return desc.Usage==D3D11_USAGE_IMMUTABLE&&!(desc.MiscFlags&(D3D11_RESOURCE_MISC_RESOURCE_CLAMP|D3D11_RESOURCE_MISC_TILED));
- }
  // Never key content by an address alone. The SRVs retain their resources.
  bool reuse(const Key& key,const Tile& t){
   auto old=previousTiles.find(key);
   if(old==previousTiles.end()||t.detailMap)return false;
   auto& v=old->second;
-  return v.x==t.x&&v.y==t.y&&v.w==t.w&&v.h==t.h;
+  return v.x==t.x&&v.y==t.y&&v.w==t.w&&v.h==t.h&&
+         t.metalStamp&&t.colorStamp&&v.metalStamp==t.metalStamp&&v.colorStamp==t.colorStamp;
  }
  // The bake shader reads Texture2DArray. Expose a plain view as one
  // slice of the same resource, preserving its typed format and mip range.
  using View=ComPtr<ID3D11ShaderResourceView>;
- struct ViewPair { View original,array; };
+ struct ViewPair {
+  View original,array;
+  bool persistent=false,tracked=false,used=true;
+ };
  std::map<ID3D11ShaderResourceView*,ViewPair> arrayViews;
  bool bindArray(View& view){
   auto found=arrayViews.find(view.Get());
-  if(found!=arrayViews.end()){view=found->second.array;return true;}
+  if(found!=arrayViews.end()){found->second.used=true;view=found->second.array;return true;}
   D3D11_SHADER_RESOURCE_VIEW_DESC src{};view->GetDesc(&src);
   if(src.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2DARRAY)return true;
   if(src.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D)return false;
@@ -65,7 +68,14 @@ struct TriangleMaterials {
   desc.Texture2DArray={src.Texture2D.MostDetailedMip,src.Texture2D.MipLevels,0,1};
   View array;
   if(FAILED(device->CreateShaderResourceView(resource.Get(),&desc,&array)))return false;
-  arrayViews.emplace(view.Get(),ViewPair{view,array});
+  ViewPair pair{view,array};
+  ComPtr<ID3D11Texture2D> texture;
+  if(SUCCEEDED(resource.As(&texture))){
+   D3D11_TEXTURE2D_DESC d;texture->GetDesc(&d);
+   pair.persistent=TextureWrites::immutable(d);
+   pair.tracked=TextureWrites::eligible(d);
+  }
+  arrayViews.emplace(view.Get(),std::move(pair));
   view=array;
   return true;
  }
@@ -75,7 +85,16 @@ struct TriangleMaterials {
   do{size+=std::max(w,1u)*std::max(h,1u);w>>=1;h>>=1;}while(w||h);
   return size;
  }
- UINT cursor=0,layerCursor=0;
+ // Total occupied size is still checked against the original atlas capacity.
+ // Keep per-draw records at the high end so changing primitive counts do
+ // not displace unrelated images. Lock the layout for the entire frame.
+ UINT cursor=0,layerCursor=0,metadata=0;
+ bool split=false;
+ UINT reserveMeta(UINT n){
+  UINT start=cursor;cursor+=n;
+  if(!split)return start;
+  metadata+=n;return 16384*12288-metadata;
+ }
  Shared detailBC4;
  ComPtr<ID3D11UnorderedAccessView> detailPixels;
  ComPtr<ID3D11ShaderResourceView> sourceBC4,sourceColor;
@@ -83,14 +102,20 @@ struct TriangleMaterials {
   discardBatch();deferred.clear();combined=0;
   if(ranges.committed){previousTiles.swap(tiles);previousLayers.swap(layers);}
   else {previousTiles.clear();previousLayers.clear();}
-  // Retain only immutable source views, never swap-chain or mutable targets.
+  writes.begin();metadata=0;split=writes.active;
+  // Retaining the array wrapper preserves view identity. Content needs its own revision check.
   if(arrayViews.size()>1024)arrayViews.clear();
-  else std::erase_if(arrayViews,[](const auto& pair){return !immutable(pair.first);});
+  else for(auto i=arrayViews.begin();i!=arrayViews.end();){
+   // Never pin streaming DEFAULT sources beyond a one-frame absence.
+   auto& pair=i->second;
+   if(!pair.persistent&&(!writes.active||!pair.tracked||!pair.used))i=arrayViews.erase(i);
+   else {pair.used=false;++i;}
+  }
   std::erase_if(previousTiles,[](const auto& pair){
    auto& t=pair.second;
-   return !t.ready||t.detailMap||!immutable(t.metal.Get())||!immutable(t.color.Get());
+   return !t.ready||t.detailMap||!t.metalStamp||!t.colorStamp;
   });
-  std::erase_if(previousLayers,[](const auto& pair){return !immutable(pair.first);});
+  std::erase_if(previousLayers,[](const auto& pair){return !pair.second.stamp;});
   building=nullptr;ranges.begin();savedTexels=0;missing={};sourceBC4.Reset();sourceColor.Reset();layerCursor=0;layers.clear();tiles.clear();cursor=0;}
  void init(ID3D11Device* a,ID3D12Device* d,ID3DBlob* shader){
   auto make=[&](Shared& s,auto& u,UINT w,UINT h,DXGI_FORMAT f){
@@ -179,12 +204,15 @@ struct TriangleMaterials {
   bool fresh=!tiles.contains(key);
   if(fresh){
    UINT w=0,h=0;
+   TextureWrites::Stamp revisions[2]{};
+   UINT sourceIndex=0;
    for(auto view:{metal.Get(),color.Get()}){
     D3D11_SHADER_RESOURCE_VIEW_DESC s{};view->GetDesc(&s);
     if(s.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2DARRAY)return miss(__LINE__);
     ComPtr<ID3D11Resource> res;view->GetResource(&res);ComPtr<ID3D11Texture2D> t;
     if(FAILED(res.As(&t)))return miss(__LINE__);
     D3D11_TEXTURE2D_DESC desc;t->GetDesc(&desc);
+    if(!detailMap)revisions[sourceIndex++]=writes.observe(res.Get(),desc);
     UINT mip=s.Texture2DArray.MostDetailedMip;
     w=std::max(w,desc.Width>>mip);h=std::max(h,desc.Height>>mip);
    }
@@ -197,7 +225,7 @@ struct TriangleMaterials {
     if((desc.Width>>view.Texture2D.MostDetailedMip)!=w||(desc.Height>>view.Texture2D.MostDetailedMip)!=h)return miss(__LINE__);
    }
    if(footprint(w,h)>16384*12288-cursor)return miss(__LINE__);
-   tiles.emplace(key,Tile{cursor%16384,cursor/16384,w,h,metal,color,detailMap});
+   tiles.emplace(key,Tile{(cursor-metadata)%16384,(cursor-metadata)/16384,w,h,metal,color,detailMap,false,revisions[0],revisions[1]});
    cursor+=footprint(w,h);
   }
   auto& t=tiles.at(key);
@@ -218,17 +246,17 @@ struct TriangleMaterials {
     }
    }
    data[9]=sourceBC4.Get()==detailMap.Get()&&sourceColor.Get()==color.Get();
-   data[7]|=64;data[8]=cursor;cursor+=count*4;return 3;
+   data[7]|=64;data[8]=reserveMeta(count*4);return 3;
   }
   if(mod){
    if(count*3>16384*12288-cursor)return miss(__LINE__);
-   data[7]|=128;data[8]=cursor;cursor+=count*3;
+   data[7]|=128;data[8]=reserveMeta(count*3);
   }
   return type==14?6:type==17?7:layout.palette?2:1;
  }
  // b1 includes a per-draw table of independent map origins and dimensions.
  std::array<UINT,56> data{};
- struct Layer {UINT start,w,h,lastMip;bool array;ComPtr<ID3D11ShaderResourceView> view;};
+ struct Layer {UINT start,w,h,lastMip;bool array;ComPtr<ID3D11ShaderResourceView> view;TextureWrites::Stamp stamp{};};
  std::map<ID3D11ShaderResourceView*,Layer> layers,previousLayers;
  std::vector<Layer> pending,added;
  UINT captureLayers(ID3D11DeviceContext4* c,UINT type,UINT first,UINT count){
@@ -264,18 +292,18 @@ struct TriangleMaterials {
     if(footprint(w,h)>16384*12288-next)return miss(__LINE__);
     const UINT levels=std::min(desc.MipLevels-mip,array?s.Texture2DArray.MipLevels:s.Texture2D.MipLevels);
     if(!levels||levels>16)return miss(__LINE__);
-    tile={next,w,h,levels-1,array,view};added.push_back(tile);next+=footprint(w,h);
+    tile={next,w,h,levels-1,array,view,writes.observe(res.Get(),desc)};added.push_back(tile);next+=footprint(w,h);
    }
    UINT dest=type==15?j+1:j;
    data[12+4*dest]=(tile.start%16384)|((tile.lastMip&3)<<14);data[13+4*dest]=(tile.start/16384)|((tile.lastMip>>2)<<14);
    data[14+4*dest]=tile.w;data[15+4*dest]=tile.h;
   }
   if(11+registers+3*count>16384*12288-cursor)return miss(__LINE__);
-  layerCursor=next;data[8]=cursor;cursor+=11+registers+3*count;
+  layerCursor=next;data[8]=reserveMeta(11+registers+3*count);
   for(auto& l:added){
    layers.emplace(l.view.Get(),l);
    auto old=previousLayers.find(l.view.Get());
-   if(old!=previousLayers.end()&&old->second.start==l.start)
+   if(old!=previousLayers.end()&&old->second.start==l.start&&l.stamp&&old->second.stamp==l.stamp)
     savedTexels+=footprint(l.w,l.h);
    else pending.push_back(l);
   }

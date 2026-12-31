@@ -43,13 +43,22 @@ int main(){
  D3D11_TEXTURE2D_DESC t{1920,1080,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET};
  GPU(chain.device->CreateTexture2D(&t,nullptr,&chain.back));
  HRESULT hr=S_OK;
- auto frame=[&](bool key){pressed=key;return !scenePresent(&chain,1,0,hr)&&SUCCEEDED(hr);};
- if(!frame(false)||!frame(true)||!sceneFixture())return 1;
+ auto expect=[&](bool key,bool suppressed){
+  pressed=key;
+  return scenePresent(&chain,1,0,hr)==suppressed&&SUCCEEDED(hr);
+ };
+ // Only verified frames should reach Present after selecting DX12.
+ if(!expect(false,false)||!expect(true,true)||!sceneFixture())return 1;
  auto route=sceneFixture();if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
+ if(!expect(false,true)||route->compareNative)return 3;
  route->state=Router::overlay;route->post.step=11;route->post.last=chain.back;
- if(!frame(false)||!frame(true)||!route->compareNative)return 3;
+ if(!expect(false,false)||!expect(true,false)||!route->compareNative)return 4;
  sceneStop(&chain);
  chain.sc.BufferDesc.Width=0;
- if(!frame(false)||!frame(true)||!frame(false)||sceneFixture())return 4;
- puts("PASS simulated exclusive FHD chain, actual DX11/DX12 startup, F6 return, startup failure fallback");
+ if(!expect(false,false)||!expect(true,true)||!expect(false,true)||sceneFixture())return 5;
+ chain.sc.BufferDesc.Width=1920;
+ if(!expect(false,true)||sceneFixture()||!expect(true,false)||!expect(false,false))return 6;
+ if(!expect(true,true)||!sceneFixture()||sceneFixture()->compareNative)return 7;
+ sceneStop(&chain);
+ puts("PASS simulated exclusive FHD chain, actual DX11/DX12 startup, rejected frames, failed startup held until manual F6, retry");
 }

@@ -14,7 +14,7 @@ struct Write<slot,void(STDMETHODCALLTYPE C::*)(D,Args...)> {
     inline static std::atomic<Fn> forward{nullptr};
     static void STDMETHODCALLTYPE call(C* context,D dst,Args... args) {
         const auto next=forward.load(std::memory_order_acquire);
-        if(feed::Events::owns(context)){
+        {
             if constexpr(slot==136) {
                 // CopyTiles can write to the buffer instead of the tiled texture.
                 feed::Events::beforeWrite(context,nullptr);
@@ -64,6 +64,7 @@ static bool complete(void** table) noexcept {
     return true;
 }
 static void install(Context* c,Hook& hook) {
+    feed::TextureWrites::revoke();
     installed.store(nullptr,std::memory_order_release);
     if(hook.mode()!=edpe::HookMode::LiveCopy || !same<ID3D11DeviceContext>(c) ||
        !same<ID3D11DeviceContext1>(c)||!same<ID3D11DeviceContext2>(c)||
@@ -88,5 +89,8 @@ static void install(Context* c,Hook& hook) {
 bool feed::batchWritesTracked(ID3D11DeviceContext* c) noexcept {
     if(!c||s_primary_hook_ctx.load(std::memory_order_acquire)!=c)return false;
     void** table=material_writes::installed.load(std::memory_order_acquire);
-    return table&&*reinterpret_cast<void***>(c)==table&&material_writes::complete(table);
+    if(!table)return false;
+    if(*reinterpret_cast<void***>(c)==table&&material_writes::complete(table))return true;
+    feed::TextureWrites::revoke();
+    return false;
 }

@@ -3,14 +3,16 @@
 namespace feed {
 struct Panels {
  // Stages 1 and 2 bracket only the additive flare draw.
- ComPtr<ID3D11Texture2D> fallbackSky,skyTarget,before,after;
+ ComPtr<ID3D11Texture2D> planetScratch,skyTarget,before,after;
+ ComPtr<ID3D11RenderTargetView> skyRT;
  bool effects=false;
  unsigned next=0;
  void init(ID3D11Device* d,Shared& pre,Shared& post,Shared& sky,ID3DBlob*){
   D3D11_TEXTURE2D_DESC desc{};desc.Width=frameWidth;desc.Height=frameHeight;
   desc.Format=DXGI_FORMAT_R11G11B10_FLOAT;desc.SampleDesc.Count=desc.MipLevels=desc.ArraySize=1;
   desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-  GPU(d->CreateTexture2D(&desc,nullptr,&fallbackSky));
+  GPU(d->CreateTexture2D(&desc,nullptr,&planetScratch));
+  GPU(d->CreateRenderTargetView(sky.texture.Get(),nullptr,&skyRT));
   skyTarget=sky.texture;before=pre.texture;after=post.texture;
  }
  // Only the identity/readiness check is consumed. There is no late texture reader.
@@ -37,8 +39,6 @@ struct Panels {
   D3D11_TEXTURE2D_DESC desc{};source->GetDesc(&desc);
   if(desc.Width!=frameWidth||desc.Height!=frameHeight||desc.Format!=DXGI_FORMAT_R11G11B10_FLOAT||
      desc.SampleDesc.Count!=1||desc.ArraySize!=1||desc.MipLevels!=1){next=5;return false;}
-  // Once effects is set, publish never uses fallbackSky in this frame.
-  if(stage==0&&!effects)ctx->CopyResource(fallbackSky.Get(),source);
   // Without a flare the shader skips both samples.
   if(stage==1)ctx->CopyResource(before.Get(),source);
   if(stage==2)ctx->CopyResource(after.Get(),source);
@@ -46,7 +46,7 @@ struct Panels {
  }
  bool publish(ID3D11DeviceContext* ctx){
   if(next!=4)return false;
-  if(!effects)ctx->CopyResource(skyTarget.Get(),fallbackSky.Get());
+  if(!effects){const float black[4]={};ctx->ClearRenderTargetView(skyRT.Get(),black);}
   next=0;return true;
  }
 };

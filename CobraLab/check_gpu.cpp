@@ -56,8 +56,8 @@ int main(int argc,char** argv)try{
    throw std::runtime_error("comparison timeout");
   };
   test(false);if(!test(true))return 113;
-  pos[12290][3]=3.00001f;if(test(true)||!test(true))return 114;
-  pos[4096][0]=42;if(test(true)||!test(true))return 115;
+  pos[12290][3]=3.00001f;if(test(true)||stream.witness!=4097||!test(true))return 114;
+  pos[4096][0]=42;if(test(true)||stream.witness!=1366||!test(true))return 115;
   pos[0][3]=1;if(test(true)||!test(true))return 116;
   stream.count=0;c->SwapDeviceContextState(prev.Get(),nullptr);
   puts("PASS exact AS comparison across row boundary, first and last vertex");
@@ -118,9 +118,45 @@ int main(int argc,char** argv)try{
  for(UINT i=0;i<N;++i)pixels[i]=(i*2654435761u)&0x77ddf3beu;
  c->UpdateSubresource(run->sky.texture.Get(),0,nullptr,pixels.data(),4*frameWidth,0);
  D3D11_TEXTURE2D_DESC dst{};run->traced.texture->GetDesc(&dst);
- for(auto tex:{run->sky.texture.Get(),run->traced.texture.Get(),run->planet.layer.texture.Get(),run->panels.fallbackSky.Get(),run->cones.texture.Get(),run->lights.maps[0].texture.Get()}){
+ for(auto tex:{run->sky.texture.Get(),run->traced.texture.Get(),run->planet.layer.texture.Get(),run->panels.planetScratch.Get(),run->cones.texture.Get(),run->lights.maps[0].texture.Get()}){
   D3D11_TEXTURE2D_DESC dims{};tex->GetDesc(&dims);
-  if(dims.Width!=frameWidth||dims.Height!=frameHeight)return 8;
+  if(dims.Width!=frameWidth||dims.Height!=frameHeight+UINT(tex==run->planet.layer.texture.Get()))return 8;
+ }
+ {
+  // All terrain, then occlude every sample with a mismatched final normal.
+  ComPtr<ID3DDeviceContextState> save;
+  c->SwapDeviceContextState(run->isolated.Get(),&save);
+  ComPtr<ID3D11ComputeShader> cs;
+  GPU(a->CreateComputeShader(groundShader,sizeof(groundShader),nullptr,&cs));
+  constexpr UINT side=32;
+  std::vector<std::array<float,4>> values(side*side,{.5f,.25f,.125f,1});
+  std::vector<std::array<float,4>> zeros(side*side);
+  auto makeView=[&](auto& data,DXGI_FORMAT fmt){
+   D3D11_TEXTURE2D_DESC t{side,side,1,1,fmt,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};
+   D3D11_SUBRESOURCE_DATA init{data.data(),side*16,0};
+   ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11ShaderResourceView> view;
+   GPU(a->CreateTexture2D(&t,&init,&tex));GPU(a->CreateShaderResourceView(tex.Get(),nullptr,&view));return view;
+  };
+  auto z=makeView(zeros,DXGI_FORMAT_R32G32B32A32_FLOAT);
+  auto v=makeView(values,DXGI_FORMAT_R32G32B32A32_FLOAT);
+  auto stencil=makeView(zeros,DXGI_FORMAT_R32G32_UINT);
+  D3D11_TEXTURE2D_DESC read{1,1,1,1,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ};
+  ComPtr<ID3D11Texture2D> result;GPU(a->CreateTexture2D(&read,nullptr,&result));
+  for(bool hidden:{false,true}){
+   ID3D11ShaderResourceView* inputs[]={z.Get(),v.Get(),hidden?z.Get():v.Get(),v.Get(),stencil.Get(),v.Get()};
+   c->CSSetShaderResources(0,6,inputs);c->CSSetShader(cs.Get(),nullptr,0);
+   c->CSSetUnorderedAccessViews(0,1,run->planet.out.GetAddressOf(),nullptr);c->Dispatch(1,1,1);
+   ID3D11UnorderedAccessView* clear=nullptr;c->CSSetUnorderedAccessViews(0,1,&clear,nullptr);
+   D3D11_BOX src{0,side,0,1,side+1,1};
+   c->CopySubresourceRegion(result.Get(),0,0,0,0,run->planet.layer.texture.Get(),0,&src);
+   D3D11_MAPPED_SUBRESOURCE got;GPU(c->Map(result.Get(),0,D3D11_MAP_READ,0,&got));
+   unsigned short expected[]={0x3800,0x3400,0x3000,0x3c00};
+   if(hidden)memset(expected,0,sizeof(expected));
+   bool ok=!memcmp(got.pData,expected,sizeof(expected));c->Unmap(result.Get(),0);
+   if(!ok)return 119;
+  }
+  c->SwapDeviceContextState(save.Get(),nullptr);
+  puts("PASS ground albedo and covered terrain rejection");
  }
  dst.MiscFlags=0;dst.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
  ComPtr<ID3D11Texture2D> scene;GPU(a->CreateTexture2D(&dst,nullptr,&scene));

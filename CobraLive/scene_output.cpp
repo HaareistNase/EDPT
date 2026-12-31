@@ -58,7 +58,7 @@ thread_local MapRoute choice;
 thread_local bool held=true;
 thread_local feed::LightModes lightModes;
 thread_local bool showStatus=true,statusHeld=false;
-thread_local bool busy=false;
+thread_local bool busy=false,failedDX12=false;
 }
 Router* sceneFixture() noexcept{
  if(!output)return nullptr;
@@ -78,7 +78,8 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}} guard;
  try{
   DXGI_SWAP_CHAIN_DESC sc{};
-  if(FAILED(source->GetDesc(&sc))||!sc.OutputWindow)return false;
+  result=S_OK;
+  if(FAILED(source->GetDesc(&sc))||!sc.OutputWindow)return !choice.manualDX11;
   lightModes.update((GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
                     (GetAsyncKeyState(VK_F8)&0x8000)!=0,(GetAsyncKeyState(VK_F10)&0x8000)!=0,
                     GetForegroundWindow()==sc.OutputWindow);
@@ -90,6 +91,8 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   held=f6;
   result=S_OK;
   const bool native=choice.native(navigationMapActive(),toggle);
+  if(toggle)failedDX12=false;
+  if(!native&&failedDX12){Sleep(1);return true;}
   static thread_local bool held11=false;
   bool key11=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_F11)&0x8000);
   bool arm11=key11&&!held11&&GetForegroundWindow()==sc.OutputWindow;
@@ -108,12 +111,16 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
     r.r.probe.boundary(false,true);r.r.renderer.times.remaining=0;
   // Present the last frame of the old route. Switch only at this frame boundary.
     r.effects=EffectProbe{};r.reset();r.r.grid.gate={};r.compareNative=native;
-    return false;
+    return !native;
    }
   }
   if(native)return false;
   if(output&&(sc.BufferDesc.Width!=frameWidth||sc.BufferDesc.Height!=frameHeight))output.reset();
-  if(!output)return startScene(output,source,choice);
+  if(!output){
+   startScene(output,source,choice);
+   if(!output){failedDX12=true;OutputDebugStringA("EDPT DX12 startup failed; no automatic fallback.\n");}
+   return true;
+  }
   auto& route=*sceneFixture();
   const unsigned displayed=route.r.lightBits;
   route.r.lightBits=lightModes.bits();
@@ -152,7 +159,10 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   if(!valid){output->active()->runtime.c->Flush();Sleep(1);return true;}
   // Let the observer present the verified result once on the game's swapchain.
   return false;
- }catch(...){output.reset();choice.manualDX11=true;result=S_OK;return false;}
+ }catch(...){output.reset();result=S_OK;
+  failedDX12=!choice.manualDX11;
+  if(failedDX12)OutputDebugStringA("EDPT DX12 exception; no automatic fallback.\n");
+  return failedDX12;}
 }
 }
 

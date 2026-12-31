@@ -7,7 +7,7 @@ struct MapRoute {
  bool manualDX11=true;
  constexpr bool native(bool map,bool toggle) noexcept {
   if(toggle)manualDX11=!manualDX11;
-  return manualDX11 || map;
+  (void)map;return manualDX11;
  }
 };
 }

@@ -209,6 +209,10 @@ struct Router {
     captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,timed,uv);
     auto n=PipelineProbe::now();sample->cpu[PipelineProbe::setup]+=n-tick;tick=n;
    }else captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
+   if(captured&&sample&&r.probe.count%PipelineProbe::blockSize==0){
+    auto tag=[](const Digest& h){return UINT(h[0])<<24|UINT(h[1])<<16|UINT(h[2])<<8|h[3];};
+    r.spans.push_back({r.stream.count/3,sample->draws,terrain?1u:instances>1?2u:!uv?3u:4u,tag(r.tri.lastVS),tag(r.tri.lastPS)});
+   }
    if(!captured)reject();
    else if(r.full&&(!uv||r.tri.data[7]==256)){
     const UINT n=vertices/3*instances;
@@ -248,7 +252,7 @@ struct Router {
    if(state!=overlay||!hdr){original();return;}
    auto kind=boundPhase(r.c.Get());
    if(kind==Phase::terrainEnd&&vertices==3168&&instances==1&&r.panels.effects&&!flare&&!r.panels.next)
-    r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get());
+    r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
    // 129543 EIDs 21207/14: station digits. 110837 EID 3868 precedes
    // the animated graph at 3879. Keep the live DSV and all subsequent draws.
    bool digits=kind==Phase::signage&&vertices==36;
@@ -290,7 +294,7 @@ struct Router {
        b.SrcBlend==(alpha?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA)&&b.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
        b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight||kind==Phase::alphaTrail)?7:15)){
      if(alpha && !r.planet.ready && r.planet.batch==PlanetLayer::closed)
-      r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get());
+      r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
      if(r.planet.diskDraw&&!r.planet.ready)
       r.planet.finish(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),true);
      r.trace(surfaces[3].Get(),true);
@@ -309,13 +313,13 @@ struct Router {
     else phase(1);
    }
    // Only adjacent, depth-tested cloud and atmosphere draws are eligible.
-   // fallbackSky is otherwise unused once effects has been captured.
+   // Scratch is private to the planet pass.
    bool finishPlanet=r.planet.pending && !flare && kind==Phase::air && vertices==15360 && instances==1;
    r.planet.pending=false;
    if(r.full && r.panels.effects && !flare && !r.planet.ready &&
       // Same signed cloud/air pair at all observed LODs, from 144 to 147456.
       kind==Phase::clouds && instances==1 && vertices && vertices%3==0){
-    r.c->CopyResource(r.panels.fallbackSky.Get(),surfaces[3].Get());
+    r.c->CopyResource(r.panels.planetScratch.Get(),surfaces[3].Get());
     r.planet.pending=true;
    }
    original();

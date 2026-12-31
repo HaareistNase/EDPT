@@ -10,6 +10,7 @@
 #include <iostream>
 #include <stdexcept>
 #include "feed_generated/same.h"
+#include "static_links.h"
 namespace feed {
 // One live Output per render thread. ResizeBuffers destroys it before reinitialization.
 inline thread_local UINT frameWidth=3840,frameHeight=2160;
@@ -59,6 +60,24 @@ struct Stream {
  ComPtr<ID3D11ComputeShader> convert;
  Shared geometry;
  UINT capacity=0,count=0;
+ // 4096 x 4096 vertices, 3 vertices per triangle, 64 triangles per bit.
+ using UVMask=std::array<UINT,683*4>;
+ ComPtr<ID3D11Buffer> uvMask;
+ static UVMask makeMask(const StaticLinks* ranges,UINT vertices){
+  UVMask words{};
+  if(!ranges||!ranges->committed||vertices>4096*4096)return words;
+  // Static links have y=0 or ~0. Neither accepts() nor the material
+  // shader reads their UVs. Recompute from this frame, including changes
+  // in the position, order or lengths of the contiguous runs.
+  for(const auto& r:ranges->current){
+   if(r.first>vertices/3||r.count>vertices/3-r.first)continue;
+   UINT a=(r.first+63)/64,b=(r.first+r.count)/64;
+   while(a<b&&(a&31)){words[a/32]|=1u<<(a&31);++a;}
+   while(a+32<=b){words[a/32]=~0u;a+=32;}
+   while(a<b){words[a/32]|=1u<<(a&31);++a;}
+  }
+  return words;
+ }
  // Compare converted float bit patterns, including signed zeros. Tail
  // padding can only force an extra rebuild; it cannot conceal a changed vertex.
  ComPtr<ID3D11ComputeShader> checked;
@@ -77,18 +96,23 @@ struct Stream {
   if(FAILED(dev->CreateBuffer(&b,nullptr,&staging)))return;
   dev->CreateComputeShader(sameShader,sizeof(sameShader),nullptr,&checked);
  }
- bool identical(ID3D11DeviceContext* ctx,UINT& dirty){
+ UINT witness=0;
+ bool identical(ID3D11DeviceContext* ctx,UINT& dirty,bool wait=false){
   D3D11_MAPPED_SUBRESOURCE map{};
-  if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map)))return false;
-  dirty=0;
-  for(UINT i=0;i<(count/3+width-1)/width;++i)
-   dirty+=static_cast<const UINT*>(map.pData)[i]!=0;
+  if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,wait?0:D3D11_MAP_FLAG_DO_NOT_WAIT,&map)))return false;
+  dirty=witness=0;
+  for(UINT i=0;i<(count/3+width-1)/width;++i){
+   UINT x=static_cast<const UINT*>(map.pData)[i];
+   if(x){if(!dirty)witness=i*width+x;++dirty;}
+  }
   const bool same=dirty==0;
   ctx->Unmap(staging.Get(),0);return same;
  }
  void init(ID3D11Device* dev,ID3D12Device* dx,UINT rows,ID3DBlob* cs){
   if(!rows||rows>16384)throw std::invalid_argument("stream size");
   initComparison(dev,rows);
+  D3D11_BUFFER_DESC maskDesc{sizeof(UVMask),D3D11_USAGE_DEFAULT,D3D11_BIND_CONSTANT_BUFFER};
+  GPU(dev->CreateBuffer(&maskDesc,nullptr,&uvMask));
   capacity=width*rows;
   D3D11_BUFFER_DESC b{};b.ByteWidth=capacity*16;b.BindFlags=D3D11_BIND_STREAM_OUTPUT|D3D11_BIND_SHADER_RESOURCE;
   GPU(dev->CreateBuffer(&b,nullptr,&positions));
@@ -151,7 +175,10 @@ struct Stream {
   count+=vertices*instances;return true;
  }
  // Call on an isolated compute context after all geometry and before signalling.
- void publish(ID3D11DeviceContext* ctx,bool compare=false){
+ void publish(ID3D11DeviceContext* ctx,bool compare=false,const StaticLinks* ranges=nullptr){
+  auto mask=makeMask(ranges,count);
+  ctx->UpdateSubresource(uvMask.Get(),0,nullptr,mask.data(),0,0);
+  ctx->CSSetConstantBuffers(4,1,uvMask.GetAddressOf());
   if(compare){
    UINT zero[4]{};ctx->ClearUnorderedAccessViewUint(flag.Get(),zero);
    ctx->CSSetUnorderedAccessViews(1,1,flag.GetAddressOf(),nullptr);
@@ -167,6 +194,7 @@ struct Stream {
    ctx->CSSetUnorderedAccessViews(1,1,&none,nullptr);
    ctx->CopyResource(staging.Get(),change.Get());
   }
+  ID3D11Buffer* clear=nullptr;ctx->CSSetConstantBuffers(4,1,&clear);
   ctx->CSSetShader(nullptr,nullptr,0);
  }
 };

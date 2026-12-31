@@ -13,6 +13,7 @@ struct PipelineProbe {
   UINT mask=0,vertices=0,lights=0,bits=0,draws=0,bakes=0,layers=0;
   UINT64 cached=0;UINT staticRuns=0,reused=0,emitted=0;
   UINT terrain=0,instanced=0,unmapped=0,constant=0,layered=0,ordinary=0,merged=0,deferred=0,asyncRecord=0,recordUs=0,behind=0;
+  UINT ground=0,reason=0,dirtyRows=0,witness=0,drawId=0,kind=0,vsTag=0,psTag=0;
   UINT reuseAS=0,path=0,block=0,warm=0;int different=-1;
   bool native=false,valid=false;
  };
@@ -33,7 +34,7 @@ struct PipelineProbe {
  static constexpr UINT blockSize=50,settle=5;
  static UINT pathAt(UINT i){
   UINT b=(i/blockSize)%4;
-  return b==0||b==3?70:72;
+  return b==0||b==3?77:78;
  }
  void open(){
   auto& slot=pool[count%ring];
@@ -81,10 +82,10 @@ struct PipelineProbe {
   wchar_t file[1024]{};auto n=GetModuleFileNameW(nullptr,file,1024);
   if(!n||n>=1024)return;
   auto p=wcsrchr(file,L'\\');if(!p||p-file>980)return;
-  wcscpy_s(p+1,1024-(p+1-file),L"EDPT-pipeline72.tsv");
+  wcscpy_s(p+1,1024-(p+1-file),L"EDPT-pipeline78.tsv");
   FILE* f=nullptr;if(_wfopen_s(&f,file,L"ab"))return;
   LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);double k=1000./freq.QuadPart;
-  fprintf(f,"qpc\tnative\tvalid\tflags\tvertices\tlights\tdraws\tbakes\tlayers\ttexels\tframe_ms\tcapture_cpu\tsetup_cpu\tdraw_cpu\tbake_cpu\tflush_cpu\tretire_cpu\tsubmit_cpu\twait_cpu\tsignal_cpu\tjoin_cpu\tterrain\tinstanced\tunmapped\tconstant\tlayered\tordinary\tmerged\tdeferred\tasync_record\trecord_us\tbehind\tcached_texels\tstatic_runs\treused_links\tlink_dispatches\tspan_gpu\tpre_gpu\tgeometry_gpu\tinputs_gpu\tlighting_gpu\tgrid_gpu\tpanels_gpu\tstream_gpu\tbridge_gpu\thdr_gpu\tpost_gpu\tpath\tblock\twarmup\thdr_diff_pixels\tas_reused\twidth\theight\n");
+  fprintf(f,"qpc\tnative\tvalid\tflags\tvertices\tlights\tdraws\tbakes\tlayers\ttexels\tframe_ms\tcapture_cpu\tsetup_cpu\tdraw_cpu\tbake_cpu\tflush_cpu\tretire_cpu\tsubmit_cpu\twait_cpu\tsignal_cpu\tjoin_cpu\tterrain\tinstanced\tunmapped\tconstant\tlayered\tordinary\tmerged\tdeferred\tasync_record\trecord_us\tbehind\tcached_texels\tstatic_runs\treused_links\tlink_dispatches\tspan_gpu\tpre_gpu\tgeometry_gpu\tinputs_gpu\tlighting_gpu\tgrid_gpu\tpanels_gpu\tstream_gpu\tbridge_gpu\thdr_gpu\tpost_gpu\tpath\tblock\twarmup\thdr_diff_pixels\tas_reused\twidth\theight\tground\tas_state\tdirty_rows\ttriangle1\tdraw1\tkind\tvs_tag\tps_tag\n");
   for(UINT j=0;j<count;j++){
    auto& r=rows[j];
    fprintf(f,"%lld\t%d\t%d\t%u\t%u\t%u\t%u\t%u\t%u\t%llu\t%.6f",r.at,r.native,r.valid,r.bits,r.vertices,r.lights,r.draws,r.bakes,r.layers,r.texels,r.elapsed*k);
@@ -97,7 +98,7 @@ struct PipelineProbe {
     else fprintf(f,"\tNA");
    };
    span(start,end);for(UINT i=1;i<N;i++)span(i-1,i);
-   fprintf(f,"\t%u\t%u\t%u\t%d\t%u\t%u\t%u\n",r.path,r.block,r.warm,r.different,r.reuseAS,frameWidth,frameHeight);
+   fprintf(f,"\t%u\t%u\t%u\t%d\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n",r.path,r.block,r.warm,r.different,r.reuseAS,frameWidth,frameHeight,r.ground,r.reason,r.dirtyRows,r.witness,r.drawId,r.kind,r.vsTag,r.psTag);
   }
   fclose(f);
  }

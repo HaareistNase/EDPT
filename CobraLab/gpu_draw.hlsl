@@ -1,8 +1,4 @@
-#ifdef BASELINE70
-#include "material70.hlsli"
-#else
 #include "material.hlsli"
-#endif
 RaytracingAccelerationStructure world : register(t0);
 Texture2D<float4> base : register(t1);
 Texture2D<float4> normals : register(t3);
@@ -50,7 +46,11 @@ bool accepts(uint4 record,uint primitive,float2 bary,bool front,float distanceTo
 
 #if defined(PATH28_LIGHT) || defined(LIT)
 #define ENABLE_DIRECT
+#ifdef EDPT_REFERENCE77
+#include "direct77.hlsli"
+#else
 #include "direct.hlsli"
+#endif
 #endif
 #include "transfer.hlsli"
 
@@ -173,10 +173,18 @@ void main(uint2 p : SV_DispatchThreadID) {
             hit.TraceRayInline(world,0,255,ray);
             while(hit.Proceed()){
                 uint k=hit.CandidatePrimitiveIndex();
+#ifdef FAST_OVERLAY
+                // All overlay types pass accepts exactly when front-facing.
+                if(k<cursor-1 || !hit.CandidateTriangleFrontFace())continue;
+                if(overlay(links[uint2(k%4096,k/4096)])){
+                    largestCandidate=max(largestCandidate,k);
+                    if(k>=next)continue;
+#else
                 largestCandidate=max(largestCandidate,k);
                 if(k<cursor-1 || k>=next)continue;
                 uint4 r=links[uint2(k%4096,k/4096)];
                 if(overlay(r)&&accepts(r,k,hit.CandidateTriangleBarycentrics(),hit.CandidateTriangleFrontFace(),0,p)){
+#endif
                     next=k;bary=hit.CandidateTriangleBarycentrics();
                 }
             }
@@ -208,6 +216,31 @@ void main(uint2 p : SV_DispatchThreadID) {
     float3 radiance=surface?emission[p]:sky[p];
     if(visible && bound && surface)
         radiance=illuminate(mat,p,ray,hitSolid,vis);
+#ifdef LIT
+    // Single ground bounce. No replacement for missing hits or materials.
+    [branch] if((activeLayers&96)==96 && visible && bound && surface && ray.TMax>10){
+        float4 soil=planetHDR[uint2(0,extent.y)];
+        float3 up=safeUnit(planetHDR[uint2(1,extent.y)].xyz);
+        float4 sun=lampAt(0);
+        float3 N=shadingNormal(p,up);
+        float incidence=sun.w>0?saturate(dot(up,sun.xyz)):0;
+        float hemisphere=saturate(.5-.5*dot(up,N));
+        float3 groundLight=lampAt(1).rgb*soil.rgb*(incidence*soil.a*hemisphere*.318309886);
+#ifndef ENV_SPECULAR
+        radiance+=groundLight*saturate(mat.diffuse)*saturate(specular[p].w)*smoothstep(10,20,ray.TMax);
+#else
+        float fade=saturate(specular[p].w)*smoothstep(10,20,ray.TMax);
+        radiance+=groundLight*saturate(mat.diffuse)*fade;
+        float3 V=-safeUnit(ray.Direction);
+        float3 R=reflect(-V,N);
+        uint flags=uint(round(255*base[p].w));
+        float3 f0=((flags&64)&&!(flags&128))?mat.f0.xxx:mat.f0;
+        float3 F=envResponse(f0,mat.roughness,abs(dot(N,V)));
+        float coverage=groundCoverage(-dot(R,up),mat.roughness);
+        radiance+=lampAt(1).rgb*soil.rgb*(incidence*soil.a*coverage*.318309886*fade)*F;
+#endif
+    }
+#endif
     radiance=max(radiance,0);
     // The sky and planet paths above already use original game pixels.
     [branch] if(activeLayers & 8){
