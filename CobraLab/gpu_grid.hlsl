@@ -2,7 +2,7 @@ cbuffer ViewportSize : register(b3) { float2 viewportPixels; };
 #include "light_layout.h"
 StructuredBuffer<float4> rawLights:register(t5);
 RWTexture2D<uint4> tableOut:register(u2);
-cbuffer GridSize:register(b1){uint count;uint interior;uint approach;uint pad;}
+cbuffer GridSize:register(b1){uint count;uint interior;uint approach;uint ambientEnabled;}
 groupshared uint depthMask[LIGHT_LIMIT/32];
 // Diffuse irradiance cache in the unused tail of the shared light texture.
 // One thread per probe. Coarser levels retain the original light radii.
@@ -66,16 +66,26 @@ void cluster(uint3 p:SV_DispatchThreadID,uint tid:SV_GroupIndex,uint3 groupId:SV
 
  for(uint w=tid;w<LIGHT_LIMIT/32;w+=256)depthMask[w]=0;
  GroupMemoryBarrierWithGroupSync();
+ // Bound every clamped ray segment evaluated by the 16x16 group.
+ // The box is expanded by the same tile radius as the fine test plus rounding slack.
+ float2 first=(float2(groupId.xy*16)*float2(32,-32)+float2(-1904,1064))*float2(aspectScale,1)/focal;
+ float2 last=(float2(groupId.xy*16+15)*float2(32,-32)+float2(-1904,1064))*float2(aspectScale,1)/focal;
+ float2 lower=min(first,last),upper=max(first,last);
+ float2 lo=min(lower*(z*.8408964),lower*(z*1.1892072));
+ float2 hi=max(upper*(z*.8408964),upper*(z*1.1892072));
+ float2 slack=0.001+0.00001*max(abs(lo),abs(hi));
  for(uint i=tid+1;i<=count;i+=256){
   float4 l=rawLights[i*2];
   if(abs(l.z-z)<l.w+z*.18921){
+   float2 gap=max(lo-l.xy,l.xy-hi);
+   if(any(gap>abs(l.w)+radius+slack))continue;
    InterlockedOr(depthMask[(i-1)/32],1u<<((i-1)%32));
   }
  }
  GroupMemoryBarrierWithGroupSync();
  uint block=(groupId.z*5+groupId.y)*8+groupId.x;
  if(block==0 && tid==0)tableOut[uint2(0,LIGHT_ROWS-1)]=uint4(interior,approach,0,0);
- if(interior && block<PROBE_GROUPS*PROBE_LEVELS)gather(block,tid);
+ if(ambientEnabled && interior && block<PROBE_GROUPS*PROBE_LEVELS)gather(block,tid);
  if(p.x>=120||p.y>=68)return;
  float invRay=rcp(dot(ray,ray));
  uint best[8];float scores[8];
@@ -152,3 +162,6 @@ void cluster(uint3 p:SV_DispatchThreadID,uint tid:SV_GroupIndex,uint3 groupId:SV
   tableOut[uint2(b%1024+1,b/1024)]=count?asuint(rawLights[a+1]):0;
  }
 }
+
+
+

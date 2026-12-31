@@ -1,4 +1,8 @@
+#ifdef BASELINE70
+#include "material70.hlsli"
+#else
 #include "material.hlsli"
+#endif
 RaytracingAccelerationStructure world : register(t0);
 Texture2D<float4> base : register(t1);
 Texture2D<float4> normals : register(t3);
@@ -8,6 +12,8 @@ Texture2D<uint4> records : register(t6);
 Texture2D<float3> beforeFlare : register(t15);
 Texture2D<float3> afterFlare : register(t16);
 cbuffer LayerFlags : register(b0) { uint activeLayers;  };
+Texture2D<float3> headBefore:register(t19);
+Texture2D<float3> headAfter:register(t20);
 Texture2D<float4> planetHDR : register(t18);
 Texture2D<float3> cones : register(t17);
 Texture2D<float3> sky : register(t8);
@@ -163,15 +169,20 @@ void main(uint2 p : SV_DispatchThreadID) {
         if(!visible && cursor==0)cursor=1;
         if(cursor==0 && visible)next=id;
         else if(hasOverlay){
+            uint largestCandidate=0;
             hit.TraceRayInline(world,0,255,ray);
             while(hit.Proceed()){
                 uint k=hit.CandidatePrimitiveIndex();
+                largestCandidate=max(largestCandidate,k);
                 if(k<cursor-1 || k>=next)continue;
                 uint4 r=links[uint2(k%4096,k/4096)];
                 if(overlay(r)&&accepts(r,k,hit.CandidateTriangleBarycentrics(),hit.CandidateTriangleFrontFace(),0,p)){
                     next=k;bary=hit.CandidateTriangleBarycentrics();
                 }
             }
+            // Same ray and bounds on every replay. The next search would require
+            // an ID strictly larger than every candidate, even rejected ones.
+            if(next==largestCandidate)hasOverlay=false;
         }
         if(next==0xffffffff)break;
         Material current;
@@ -198,6 +209,11 @@ void main(uint2 p : SV_DispatchThreadID) {
     if(visible && bound && surface)
         radiance=illuminate(mat,p,ray,hitSolid,vis);
     radiance=max(radiance,0);
+    // The sky and planet paths above already use original game pixels.
+    [branch] if(activeLayers & 8){
+        float3 lamp=headAfter[p]-headBefore[p];
+        if(all(isfinite(lamp))) radiance+=max(0,lamp);
+    }
     [branch] if(activeLayers & 2){
         float3 shafts=cones[p];
         if(all(isfinite(shafts))) radiance+=shafts;
@@ -219,3 +235,6 @@ void main(uint2 p : SV_DispatchThreadID) {
     image[p]=float4(encodeSRGB(color),1);
 #endif
 }
+
+
+

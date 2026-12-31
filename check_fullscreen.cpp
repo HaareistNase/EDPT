@@ -1,0 +1,55 @@
+#define NOMINMAX
+#define COBRA_FEED_EMBED
+#define PRESENTER_TEST
+#include <windows.h>
+#include <d3d11_4.h>
+#include <dxgi.h>
+static bool pressed=false;
+SHORT testKey(int key){return pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
+#define GetAsyncKeyState testKey
+#define GetForegroundWindow GetDesktopWindow
+#include "CobraLive/scene_output.cpp"
+#undef GetForegroundWindow
+#undef GetAsyncKeyState
+using namespace feed;
+// No display mode change. Only emulate the game's chain and input, use the actual devices.
+struct Chain:IDXGISwapChain{
+ ComPtr<ID3D11Device> device;
+ ComPtr<ID3D11Texture2D> back;
+ DXGI_SWAP_CHAIN_DESC sc{};
+ HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void**) override{return E_NOINTERFACE;}
+ ULONG STDMETHODCALLTYPE AddRef() override{return 1;}
+ ULONG STDMETHODCALLTYPE Release() override{return 1;}
+ HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID,UINT,const void*) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID,const IUnknown*) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID,UINT*,void*) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetParent(REFIID,void**) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetDevice(REFIID id,void** pp) override{return device->QueryInterface(id,pp);}
+ HRESULT STDMETHODCALLTYPE Present(UINT,UINT) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetBuffer(UINT,REFIID id,void** pp) override{return back->QueryInterface(id,pp);}
+ HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL,IDXGIOutput*) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* b,IDXGIOutput**) override{*b=!sc.Windowed;return S_OK;}
+ HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* d) override{*d=sc;return S_OK;}
+ HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT,UINT,UINT,DXGI_FORMAT,UINT) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC*) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput**) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT*) override{return E_NOTIMPL;}
+};
+int main(){
+ Chain chain;chain.sc.OutputWindow=GetDesktopWindow();chain.sc.Windowed=FALSE;
+ chain.sc.BufferDesc.Width=1920;chain.sc.BufferDesc.Height=1080;
+ GPU(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&chain.device,nullptr,nullptr));
+ D3D11_TEXTURE2D_DESC t{1920,1080,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET};
+ GPU(chain.device->CreateTexture2D(&t,nullptr,&chain.back));
+ HRESULT hr=S_OK;
+ auto frame=[&](bool key){pressed=key;return !scenePresent(&chain,1,0,hr)&&SUCCEEDED(hr);};
+ if(!frame(false)||!frame(true)||!sceneFixture())return 1;
+ auto route=sceneFixture();if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
+ route->state=Router::overlay;route->post.step=11;route->post.last=chain.back;
+ if(!frame(false)||!frame(true)||!route->compareNative)return 3;
+ sceneStop(&chain);
+ chain.sc.BufferDesc.Width=0;
+ if(!frame(false)||!frame(true)||!frame(false)||sceneFixture())return 4;
+ puts("PASS simulated exclusive FHD chain, actual DX11/DX12 startup, F6 return, startup failure fallback");
+}

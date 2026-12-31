@@ -3,11 +3,13 @@
 #include <source_location>
 #include <chrono>
 #include "gpu_phase.h"
+#include "effect_probe.h"
 #include "../CobraLive/src/shader_probe.h"
 namespace feed {
 // One per immediate context. Bindings are sampled at transitions, not per vertex.
 struct Router {
  Runtime& r;
+ EffectProbe effects;
  bool (*servicesFocus)() noexcept=nullptr;
  enum State { waiting,geometry,lit,overlay,rejected } state=waiting;
  using Tex=ComPtr<ID3D11Texture2D>;
@@ -27,13 +29,13 @@ struct Router {
  std::source_location rejection{};
  explicit Router(Runtime& run):r(run){}
  void reset(){
-  post={};nativeHud=false;
+  r.tri.discardBatch();post={};nativeHud=false;
   if(r.active)r.active=false;
   lateTarget.Reset();r.panels.candidate.Reset();rejection={};surfaces={};depth.Reset();panel=flare=hdr=lighting=false;tail=lateDraws=0;pendingHud=false;state=waiting;
  }
  void reject(std::source_location where=std::source_location::current()){
   if(state!=rejected)rejection=where;
-  state=rejected;
+  r.tri.discardBatch();state=rejected;
  }
  static Tex texture(ID3D11View* v){
   Tex t;if(!v)return t;
@@ -177,24 +179,71 @@ struct Router {
     original();return;
    }
    ComPtr<ID3D11VertexShader> vs;r.c->VSGetShader(&vs,nullptr,nullptr);
-   r.tri.lastPS={};
+   auto sample=r.probe.active;auto tick=sample?PipelineProbe::now():0;
+  r.tri.lastPS={};
    UINT uv=r.full && vertices && vertices%3==0 && instances && vertices<=(r.stream.capacity-r.stream.count)/instances ?
       r.tri.capture(r.c.Get(),r.isolated.Get(),r.stream.count/3,vertices/3*instances,vs.Get()):0;
-   // RenderDoc pixel histories 18864:4073, 33411:3671, 40621:3432.
+   if(sample){auto n=PipelineProbe::now();sample->cpu[PipelineProbe::capture]+=n-tick;tick=n;++sample->draws;}
+  // RenderDoc pixel histories 18864:4073, 33411:3671, 40621:3432.
    if(r.tri.lastVS==digest("63c2b29c9eb3c9e2c80f95722c267772")&&
       r.tri.lastPS==digest("6dffd316786bedf4db064b09dd836f88"))r.planet.diskDraw=true;
    bool terrain=instances==1&&r.tri.lastVS==digest("fd6fc109e34e797143969d2b2d3ce076")&&
-     r.tri.lastPS==digest("7931ab1a213233091bb0bded33ab4b50");
+     (r.tri.lastPS==digest("7931ab1a213233091bb0bded33ab4b50")||
+      r.tri.lastPS==digest("f80dfe30442fc47605997a2609d23a4b")||
+      r.tri.lastPS==digest("3f8788248a2a09f9d6d09a5d116cd20f"));
+   if(sample){
+    if(terrain)++sample->terrain;
+    if(instances>1)++sample->instanced;
+    if(!uv)++sample->unmapped;
+    else if(r.tri.data[7]==256)++sample->constant;
+    else if(r.tri.data[7]==512)++sample->layered;
+    else ++sample->ordinary;
+   }
    r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),terrain);
    auto gs=variant(uv,vs.Get());
 
-   bool captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
+   bool captured;
+   if(sample){
+    auto timed=[&](){auto a=PipelineProbe::now();original();auto b=PipelineProbe::now();
+     sample->cpu[PipelineProbe::draw]+=b-a;tick+=b-a;};
+    captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,timed,uv);
+    auto n=PipelineProbe::now();sample->cpu[PipelineProbe::setup]+=n-tick;tick=n;
+   }else captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
    if(!captured)reject();
-   else if(uv){
-    r.tri.finish(r.c.Get(),r.stream.idSource.Get());
+   else if(r.full&&(!uv||r.tri.data[7]==256)){
+    const UINT n=vertices/3*instances;
+    r.tri.ranges.add(r.stream.count/3-n,n,uv?r.tri.data[0]:~0u);
+   }else if(uv){
+    if(!r.tri.defer())r.tri.finish(r.c.Get(),r.stream.idSource.Get());
+  if(sample){
+     sample->cpu[PipelineProbe::bake]+=PipelineProbe::now()-tick;++sample->bakes;
+     auto& m=r.tri;
+     if(m.data[6])sample->texels+=m.footprint(m.data[2],m.data[3]);
+     if(m.data[7]==512)for(auto& l:m.pending){++sample->layers;sample->texels+=m.footprint(l.w,l.h);}
+    }
    }
   }else{
    if(lateTarget&&state==overlay)r.panels.captureLate(r.c.Get(),lateTarget.Get());
+   // FRA Depot: six on/off pairs. Keep the original shadowed light draw and
+   // both MRTs intact. Only its incremental HDR contribution enters DX12.
+   if(lighting && state==lit && vertices==84 && instances && r.active && r.full && !r.hasHeadlight){
+    ComPtr<ID3D11VertexShader> vs;
+    r.c->VSGetShader(&vs,nullptr,nullptr);
+    Digest v{},p{};UINT bytes=16;
+    if(vs && SUCCEEDED(vs->GetPrivateData(kEdpeDxbcDigestGuid,&bytes,v.data())) &&
+       bytes==16 && v==digest("524cd605625bcf4340580c246283c619")){
+     ComPtr<ID3D11PixelShader> ps;r.c->PSGetShader(&ps,nullptr,nullptr);
+     bytes=16;
+     if(ps && SUCCEEDED(ps->GetPrivateData(kEdpeDxbcDigestGuid,&bytes,p.data())) &&
+        bytes==16 && p==digest("7642e12db943c7dc7cc8134aa9905af9")){
+      r.c->CopyResource(r.headBefore.texture.Get(),surfaces[3].Get());
+      original();
+      r.c->CopyResource(r.headAfter.texture.Get(),surfaces[3].Get());
+      r.hasHeadlight=true;
+      return;
+     }
+    }
+   }
    if(lighting)light(vertices,instances,first);
    if(state!=overlay||!hdr){original();return;}
    auto kind=boundPhase(r.c.Get());
@@ -215,7 +264,10 @@ struct Router {
    // The projected field and its vertical lines precede the number.
    // Their mesh size varies between station views and the carrier.
    bool padLight=kind==Phase::padLight&&vertices&&vertices%3==0;
-   if((padLight||digits||(kind==Phase::displayBase&&vertices==9126)||(kind==Phase::panel&&vertices==19296))&&instances==1&&r.panels.effects&&
+   // These passes attenuate destination RGB. Preserve the original ordering
+   // and execute once over the traced surface instead of replaying additively.
+   bool alpha=(kind==Phase::alphaBatch||kind==Phase::alphaTrail)&&vertices!=0;
+   if((alpha||padLight||digits||(kind==Phase::displayBase&&vertices==9126)||(kind==Phase::panel&&vertices==19296))&&instances==1&&r.panels.effects&&
       !r.panels.next&&!flare&&!panel&&r.active&&r.materials&&r.stream.count){
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11DepthStencilView> z;
@@ -224,10 +276,21 @@ struct Router {
     D3D11_BLEND_DESC bs{};if(blend)blend->GetDesc(&bs);
     const auto& b=bs.RenderTarget[0];
     D3D11_TEXTURE2D_DESC desc{};surfaces[3]->GetDesc(&desc);
-    if(texture(target.Get())==surfaces[3]&&texture(z.Get())==depth&&
+    bool safe=true;
+    if(alpha){
+     ComPtr<ID3D11DepthStencilState> ds;
+     r.c->OMGetDepthStencilState(&ds,nullptr);
+     D3D11_DEPTH_STENCIL_DESC stateDesc{};
+     if(ds)ds->GetDesc(&stateDesc);
+     safe=ds&&stateDesc.DepthEnable&&stateDesc.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ZERO&&
+          !r.planet.pending;
+    }
+    if(safe&&texture(target.Get())==surfaces[3]&&texture(z.Get())==depth&&
        desc.Format==DXGI_FORMAT_R11G11B10_FLOAT&&b.BlendEnable&&
-       b.SrcBlend==D3D11_BLEND_SRC_ALPHA&&b.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
-       b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight)?7:15)){
+       b.SrcBlend==(alpha?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA)&&b.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
+       b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight||kind==Phase::alphaTrail)?7:15)){
+     if(alpha && !r.planet.ready && r.planet.batch==PlanetLayer::closed)
+      r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get());
      if(r.planet.diskDraw&&!r.planet.ready)
       r.planet.finish(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),true);
      r.trace(surfaces[3].Get(),true);
@@ -357,8 +420,20 @@ struct Router {
  }
  void seal(){
   if(state!=geometry||!r.stream.count)return reject();
+  if(r.full){
+   auto p=r.probe.active;auto tick=p?PipelineProbe::now():0;
+   r.tri.publishLinks(r.c.Get(),r.stream.idSource.Get());
+   if(p){
+    p->cpu[PipelineProbe::bake]+=PipelineProbe::now()-tick;
+    p->merged=r.tri.combined;p->deferred=UINT(r.tri.deferred.size());
+    p->cached=r.tri.savedTexels;p->staticRuns=UINT(r.tri.ranges.current.size());
+    p->reused=r.tri.ranges.reused;p->emitted=r.tri.ranges.dispatches;
+   }
+  }
+  r.probe.mark(PipelineProbe::seal);
   r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),false);
   r.inputs(surfaces[1].Get(),{surfaces[0],surfaces[2],surfaces[3]});state=lit;
+  r.probe.mark(PipelineProbe::inputs);
  }
  void phase(int j){
   if(j>=0&&!r.panels.snapshot(r.c.Get(),j,surfaces[3].Get()))reject();

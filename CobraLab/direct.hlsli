@@ -73,10 +73,20 @@ float3 tubeLight(Material m,float3 P,float3 face,float3 N,float3 V,uint flags,fl
             float3 left=lerp(A,M,length(A)/max(length(A)+length(M),1e-6));
             float3 right=lerp(M,B,length(M)/max(length(M)+length(B),1e-6));
             float3 weights=max(0,float3(dot(N,safeUnit(left)),dot(N,safeUnit(M)),dot(N,safeUnit(right))));
+            [branch] if(activeLayers&16){
+                [branch] if((p.x^p.y)&1){
+                    visibility=tubeVisible(P,face,M,solid,p)?1:0;
+                }else{
+                    float a=tubeVisible(P,face,left,solid,p)?1:0;
+                    float b=tubeVisible(P,face,right,solid,p)?1:0;
+                    visibility=(a*weights.x+b*weights.z)/max(1e-6,weights.x+weights.z);
+                }
+            }else{
             float3 hits=float3(tubeVisible(P,face,left,solid,p)?1:0,
                                 tubeVisible(P,face,M,solid,p)?1:0,
                                 tubeVisible(P,face,right,solid,p)?1:0);
             visibility=dot(hits,weights)/max(1e-6,weights.x+weights.y+weights.z);
+            }
         }
         result=m.diffuse*(visibility*occ.x*cosine*(2/3.14159265)*max(1.,2*length(axis))
                          /max(2.,2+length(A)*length(B)+dot(A,B)));
@@ -160,12 +170,15 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
         float3 W=cross(L,U);
         // Fixed symmetric quadrature over a small solar disk.
         float3 origin=P+offset;
-        float center=occluded(origin,L,bias,1e7,solid,p)?0:1;
+        bool reduced=(activeLayers&16)!=0;
+        bool useCenter=!reduced || ((p.x^p.y)&1)==0;
+        float center=0;
+        [branch] if(useCenter)center=occluded(origin,L,bias,1e7,solid,p)?0:1;
         float lit=center;
         float3 openAxis=0;
         float radius=.55*abs(P.z)/lampAt(1).w;
-        [loop] for(int j=0;j<4;j++){
-            float3 axis=(j<2?U:W)*((j&1)?-1:1);
+        [loop] for(int j=0;j<(reduced?2:4);j++){
+            float3 axis=(reduced?((p.x&1)?W:U):(j<2?U:W))*((j&1)?-1:1);
             float3 side=axis*.0035;
             float3 tangent=axis-face*dot(axis,face);
             if(!occluded(origin+radius*tangent,safeUnit(L+side),bias,1e7,solid,p)){
@@ -173,12 +186,12 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
                 lit+=1;
             }
         }
-        visibility=lit*.2;
+        visibility=reduced?lit/(useCenter?3.0:2.0):lit*.2;
         // An isolated outer tap represents a 90 degree sector. Replace it
         // with equal-area samples on either side of the original direction.
         // Fade out as the projected footprint overtakes the near-field bias.
         float contact=1-smoothstep(.5*minimumBias,minimumBias,footprint);
-        [branch] if(lit==1 && center==0 && contact>0){
+        [branch] if(!reduced && lit==1 && center==0 && contact>0){
             float3 ortho=cross(L,openAxis);
             float sector=0;
             [loop] for(int k=0;k<4;k++){
@@ -260,8 +273,14 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     return local;
 #else
     float3 bounce=0;
-    if(P.z>10 && records[uint2(0,LIGHT_ROWS-1)].x!=0)
+    [branch] if((activeLayers&32) && P.z>10 && records[uint2(0,LIGHT_ROWS-1)].x!=0)
         bounce=indirectField(P)*smoothstep(10,20,P.z)*m.diffuse*ao*(.25/3.14159265);
     return direct+local+emission[p]+bounce;
 #endif
 }
+
+
+
+
+
+

@@ -7,16 +7,18 @@ Texture2D<uint4> atlas:register(t7);
 Texture2D<uint4> links:register(t9);
 struct Material { float3 diffuse,f0;float roughness,opacity; };
 float4 vertexUV(uint i){return uvStream[uint2(i%4096,i/4096)];}
-void tap(int2 p,int2 size,uint2 origin,float weight,inout float4 color,inout float metal,inout float alpha,bool edgeClamp){
- int2 q=edgeClamp?clamp(p,0,size-1):(p+size)%size;
+void tap(int2 p,int2 size,uint2 origin,float weight,inout float4 color,inout float metal,inout float alpha,bool edgeClamp,bool layerSource){
+ // frac(uv)*size-.5 plus the two bilinear offsets spans [-1,size].
+ // One wrap gives exactly the signed remainder used by Path70.
+ int2 q=edgeClamp?clamp(p,0,size-1):select(p<0,size-1,select(p>=size,int2(0,0),p));
  uint src=origin.x+16384*origin.y+q.x+q.y*size.x;
  uint2 location=uint2(src%16384,(src/16384)&16383);
- uint4 tex=src>=268435456?layerAtlas[location]:atlas[location];
+ uint4 tex=layerSource?layerAtlas[location]:atlas[location];
  color+=weight*float4((tex.xyz&1023)/1023.,(tex.w>>8)/255.);
  alpha+=weight*((tex.x>>10)|((tex.y>>10)<<6))/255.;
  metal+=weight*(tex.w&255)/255.;
 }
-bool sampleLayer(float4 a,float4 b,float4 c,float2 bary,int2 size,uint2 origin,out float4 t,out float metal,out float alpha,bool anisotropic=false,bool edgeClamp=false,uint lastMip=15,float3 perspective=float3(1,1,1)){
+bool sampleLayer(float4 a,float4 b,float4 c,float2 bary,int2 size,uint2 origin,out float4 t,out float metal,out float alpha,bool anisotropic=false,bool edgeClamp=false,uint lastMip=15,float3 perspective=float3(1,1,1),bool layerSource=true){
  t=0;metal=0;alpha=0;
  float2 uv=a.xy*(1-bary.x-bary.y)+b.xy*bary.x+c.xy*bary.y;
  if(!all(isfinite(uv)))return false;
@@ -58,7 +60,7 @@ bool sampleLayer(float4 a,float4 b,float4 c,float2 bary,int2 size,uint2 origin,o
    float2 pt=(edgeClamp?saturate(coord):frac(coord))*size-.5;
    int2 start=int2(floor(pt));float2 f=frac(pt);
    [unroll]for(int y=0;y<2;y++)[unroll]for(int x=0;x<2;x++)
-    tap(start+int2(x,y),size,uint2(addr%16384,addr/16384),blend*(x?f.x:1-f.x)*(y?f.y:1-f.y),t,metal,alpha,edgeClamp);
+    tap(start+int2(x,y),size,uint2(addr%16384,addr/16384),blend*(x?f.x:1-f.x)*(y?f.y:1-f.y),t,metal,alpha,edgeClamp,layerSource);
   }
   addr+=size.x*size.y;
   size=max(1,size>>1);
@@ -82,7 +84,7 @@ bool materialAt(uint id,float2 bary,float2 pixel,out Material m){
  float4 a=vertexUV(id*3),b=vertexUV(id*3+1),c=vertexUV(id*3+2);
  if(link.y==0xfffffffe)return layered(link,a,b,c,bary,m);
  float4 t;float metal,alpha;
- if(!sampleLayer(a,b,c,bary,size,origin,t,metal,alpha,true))return false;
+ if(!sampleLayer(a,b,c,bary,size,origin,t,metal,alpha,true,false,15,float3(1,1,1),false))return false;
  if(link.x&0x8000){
    float4 tint=f16tof32(packedAt(link.z)),rm=f16tof32(packedAt(link.z+1));
    uint4 params=packedAt(link.z+2);
@@ -125,7 +127,7 @@ bool materialAt(uint id,float2 bary,float2 pixel,out Material m){
      da=(primaryA-st)*ratio.x;
      u=(primaryB-st)*ratio.y-da;v=(primaryC-st)*ratio.z-da;
      t.a=nativeDetail.SampleGrad(detailSampler,st,(u*f.y-v*e.y)/det,(v*e.x-u*f.x)/det).y;
-   }else if(!sampleLayer(a,b,c,bary,size,origin,unused,ignored,detail,true,false,15,q))return false;
+   }else if(!sampleLayer(a,b,c,bary,size,origin,unused,ignored,detail,true,false,15,q,false))return false;
    t.rgb=saturate(t.rgb*lerp(1,asfloat(cd.x|(cd.y<<16)),detail));
    t.a=saturate(t.a*asfloat(link.w)+detail*asfloat(cd.z|(cd.w<<16)));
    link.z=0x3c003c00;link.w=asuint(1.);
@@ -146,3 +148,6 @@ bool materialAt(uint id,float2 bary,float2 pixel,out Material m){
  m.roughness=max(.001,t.a*asfloat(link.w));
  return true;
 }
+
+
+

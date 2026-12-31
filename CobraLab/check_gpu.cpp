@@ -1,9 +1,15 @@
 #include <algorithm>
 #define NOMINMAX
 #define COBRA_FEED_EMBED
+#define PATH67_TEST
 #include "gpu_runtime.h"
+#include "feed_generated/hit67.h"
+#include "effect_probe.h"
 #include "feed_generated/convert.h"
 #include "feed_generated/bake.h"
+namespace baseline65 {
+#include "feed_generated/bake65.h"
+}
 #include "feed_generated/cluster.h"
 #include "feed_generated/unpack.h"
 using namespace feed;
@@ -26,10 +32,40 @@ int main(int argc,char** argv)try{
  if(frameWidth<32||frameHeight<32||frameWidth>8192||frameHeight>8192)return 7;
  auto run=std::make_unique<Runtime>();
  run->init(a.Get(),c.Get(),d.Get(),q.Get(),blob(convertShader).Get(),blob(bakeShader).Get(),blob(clusterShader).Get(),blob(unpackShader).Get());
+ // Exercise the real GPU bit comparison including a changed last vertex.
+ {
+  auto& stream=run->stream;
+  if(!stream.checked)return 112;
+  stream.count=12291;
+  std::vector<std::array<float,4>> pos(24576,{.5f,-.5f,1,3});
+  ComPtr<ID3DDeviceContextState> prev;c->SwapDeviceContextState(run->isolated.Get(),&prev);
+  c->CSSetConstantBuffers(3,1,run->viewportCB.GetAddressOf());
+  c->CSSetUnorderedAccessViews(3,1,run->tri.coords.GetAddressOf(),nullptr);
+  auto test=[&](bool compare){
+   D3D11_BOX box{0,0,0,UINT(pos.size()*16),1,1};
+   c->UpdateSubresource(stream.positions.Get(),0,&box,pos.data(),0,0);
+   stream.publish(c.Get(),compare);
+   if(!compare)return false;
+   // Only the offline test waits for a known result.
+   c->Flush();UINT dirty=~0u;
+   for(int k=0;k<2000;++k){
+    bool same=stream.identical(c.Get(),dirty);
+    if(dirty!=~0u)return same;
+    Sleep(1);
+   }
+   throw std::runtime_error("comparison timeout");
+  };
+  test(false);if(!test(true))return 113;
+  pos[12290][3]=3.00001f;if(test(true)||!test(true))return 114;
+  pos[4096][0]=42;if(test(true)||!test(true))return 115;
+  pos[0][3]=1;if(test(true)||!test(true))return 116;
+  stream.count=0;c->SwapDeviceContextState(prev.Get(),nullptr);
+  puts("PASS exact AS comparison across row boundary, first and last vertex");
+ }
  // Empty workload checks state persistence and restoration without gameplay data.
  for(int pass=0;pass<4;++pass){
   auto& m=run->tri;
-  m.finish(c.Get(),run->stream.idSource.Get());
+  m.finish(c.Get(),run->stream.idSource.Get());m.flushBatch(c.Get(),run->stream.idSource.Get());
   ComPtr<ID3D11ComputeShader> cs;
   c->CSGetShader(&cs,nullptr,nullptr);
   if(cs)return 41;
@@ -39,12 +75,42 @@ int main(int argc,char** argv)try{
   ComPtr<ID3D11Buffer> cb;c->CSGetConstantBuffers(1,1,&cb);
   ID3D11UnorderedAccessView* views[4]{};
   c->CSGetUnorderedAccessViews(1,4,views);
-  if(cs.Get()!=m.bake.Get()||cb.Get()!=m.params.Get()||views[0]!=m.pixels.Get()||
+  if(cs.Get()!=m.bake.Get()||cb.Get()!=(m.params.enabled?m.params.ring:m.params.original).Get()||views[0]!=m.pixels.Get()||
      views[1]!=m.links.Get()||views[2]!=m.layerPixels.Get()||views[3]!=m.detailPixels.Get())return 42;
   for(auto view:views)view->Release();
   c->SwapDeviceContextState(original.Get(),nullptr);
  }
  puts("Material bindings and caller CS restored across 4 swaps");
+ {
+  if(identify(digest("28d1c15bc0cffe6390166eb3afc8dd07"),digest("165963de226484b7d442fc1c47784b4d"))!=Phase::alphaBatch||
+     identify(digest("d035eea99499b1e15b64d5ffd001c0f3"),digest("20a662416599c976b075a40d4e94c387"))!=Phase::alphaTrail||
+     identify(digest("28d1c15bc0cffe6390166eb3afc8dd07"),digest("20a662416599c976b075a40d4e94c387"))!=Phase::other)return 64;
+  #include "check_reuse.inl"
+ EffectProbe probe;
+  probe.tick(100,0);
+  if(probe.recording||probe.rows)return 51;
+  probe.arm(200,0);probe.tick(550,0);
+  if(!probe.recording)return 52;
+  probe.observe(c.Get(),84,3,2);
+  if(probe.used!=1||probe.rows[0].instances!=3)return 53;
+  probe.recording=false;
+  probe.tick(600,2);if(probe.recording)return 54;
+  probe.tick(700,256);probe.tick(1049,256);if(probe.recording)return 55;
+  probe.tick(1050,256);if(!probe.recording||probe.used)return 56;
+  probe.recording=false;
+  probe.tick(2000,1u<<28);probe.tick(2400,1u<<28);if(!probe.recording)return 57;
+  probe.recording=false;probe.tick(60200,0);
+  if(probe.until||probe.rows)return 58;
+  probe.armBurst(70000,0);probe.tick(70000,0);
+  if(!probe.recording)return 59;
+  probe.observe(c.Get(),123,1,1);probe.observe(c.Get(),12,2,3);
+  if(probe.used!=1||probe.rows[0].count!=12)return 60;
+  probe.recording=false;probe.tick(70199,0);if(probe.recording)return 61;
+  probe.tick(70200,0);if(!probe.recording)return 62;
+  probe.recording=false;probe.tick(82000,0);if(probe.until||probe.burst||probe.rows)return 63;
+  puts("PASS burst trigger, draw filter, timing and timeout");
+  puts("PASS opt-in light and night-vision probe");
+ }
  auto& t=run->sync;
  const UINT N=frameWidth*frameHeight;
  std::vector<UINT> pixels(N);
@@ -74,10 +140,14 @@ int main(int argc,char** argv)try{
   GPU(c->Signal(t.first.Get(),run->done+1));c->Flush();
   times.current=i%FrameTimes::slots;
   run->retire(times.current);
+  if(!run->done)times.start(q.Get(),68);
+  times.begin(0,0,48);
   auto& slot=run->commands[times.current];
   GPU(slot.alloc->Reset());auto l=slot.list.Get();GPU(l->Reset(slot.alloc.Get(),nullptr));
   // Real capture data in place of scene shading. Shared resources decay to COMMON.
+  for(UINT j=0;j<3;j++)times.stamp(l,j);
   l->CopyResource(run->traced.resource.Get(),run->sky.resource.Get());
+  times.stamp(l,3);
   GPU(l->Close());GPU(q->Wait(t.second.Get(),run->done+1));
   ID3D12CommandList* list=l;q->ExecuteCommandLists(1,&list);
   GPU(q->Signal(t.second.Get(),run->done+2));run->done+=2;
@@ -91,7 +161,45 @@ int main(int argc,char** argv)try{
  if(actual!=target)return 7;
  c->OMSetRenderTargets(0,nullptr,nullptr);
  c->End(scope.Get());c->Flush();run->drain();
- if(times.slot[0].ready||times.slot[1].ready)return 3;
+  if(run->renderer.times.used!=68)return 33;
+ // Exercise asynchronous collection and the native reference on the actual device.
+ for(bool native:{false,true}){
+  auto& probe=run->probe;
+  if(!probe.arm(c.Get(),native,68)||probe.arm(c.Get(),native))return 51;
+  if(!native)times.start(q.Get(),68);
+  for(int j=0;j<800&&probe.target;j++){
+   if(!native&&probe.active){
+    for(UINT k=1;k<=PipelineProbe::signal;k++)probe.mark(PipelineProbe::Mark(k));
+    GPU(c->Signal(t.first.Get(),run->done+1));c->Flush();
+    times.current=(run->done/2)%FrameTimes::slots;
+    run->retire(times.current);
+    times.begin(0,0,48,probe.active->at);
+    auto& cmd=run->commands[times.current];auto l=cmd.list.Get();
+    GPU(cmd.alloc->Reset());GPU(l->Reset(cmd.alloc.Get(),nullptr));
+    for(UINT k=0;k<3;k++)times.stamp(l,k);
+    l->CopyResource(run->traced.resource.Get(),run->sky.resource.Get());
+    times.stamp(l,3);GPU(l->Close());
+    GPU(q->Wait(t.second.Get(),run->done+1));
+    ID3D12CommandList* batch=l;q->ExecuteCommandLists(1,&batch);
+    GPU(q->Signal(t.second.Get(),run->done+2));run->done+=2;
+    times.slot[times.current].ready=run->done;
+    GPU(c->Wait(t.first.Get(),run->done));
+    probe.mark(PipelineProbe::resume);run->copyHDR(scene.Get());probe.mark(PipelineProbe::hdr);
+   }
+   probe.boundary(true);c->Flush();
+   if(!probe.active)Sleep(1);
+  }
+  run->drain();
+  if(probe.target||probe.count!=68)return 52;
+  for(unsigned j=0;j<probe.count;j++){
+   auto& row=probe.rows[j];
+   if(!native&&row.at!=times.rows[j].qpc)return 54;
+   if(!row.hz||row.native!=native||!row.valid||row.gpu[PipelineProbe::end]<row.gpu[0])return 53;
+  }
+ }
+ printf("PASS dual pipeline probes\n");
+
+ for(auto& entry:times.slot)if(entry.ready||entry.pending)return 3;
  dst.BindFlags=0;dst.Usage=D3D11_USAGE_STAGING;dst.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
  ComPtr<ID3D11Texture2D> read;GPU(a->CreateTexture2D(&dst,nullptr,&read));
  c->CopyResource(read.Get(),scene.Get());
@@ -107,7 +215,9 @@ int main(int argc,char** argv)try{
   elapsed.push_back(1000.*(y-x)/info.Frequency);
  }
  std::sort(elapsed.begin(),elapsed.end());
- std::cout<<"PASS 68 submissions, 2 slots, "<<frameWidth<<"x"<<frameHeight<<" HDR bitwise identical. DX11 isolated HDR copy, RTV restored, 64 samples median_ms="<<(elapsed[31]+elapsed[32])/2<<" p95_ms="<<elapsed[60]<<std::endl;
+ std::cout<<"PASS 68 submissions, 3 slots, "<<frameWidth<<"x"<<frameHeight<<" HDR bitwise identical. DX11 isolated HDR copy, RTV restored, 64 samples median_ms="<<(elapsed[31]+elapsed[32])/2<<" p95_ms="<<elapsed[60]<<std::endl;
+ #include "check_dxr67.inl"
  c->ClearState();c->Flush();
  }
 }catch(...){return 1;}
+

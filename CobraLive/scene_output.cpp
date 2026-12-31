@@ -1,4 +1,6 @@
+#include "../CobraLab/light_modes.h"
 #include "scene_output.h"
+#include "src/scene_switch.h"
 #include "src/log.h"
 #include "src/d3d12_presenter.h"
 #include "../CobraLab/gpu_startup.h"
@@ -9,10 +11,14 @@ namespace feed {
 static bool dockedActive() noexcept { return false; }
 static bool sideActive() noexcept { return false; }
 bool testServicesFocus=false;
+static UINT effectFlags() noexcept { return 0; }
+static bool navigationMapActive() noexcept { return false; }
 static bool stationServicesActive() noexcept { return testServicesFocus; }
 #else
 bool dockedActive() noexcept;
 bool sideActive() noexcept;
+UINT effectFlags() noexcept;
+bool navigationMapActive() noexcept;
 bool stationServicesActive() noexcept;
 #endif
 namespace {
@@ -30,7 +36,7 @@ struct Output {
  }
  bool start(IDXGISwapChain* chain){
   DXGI_SWAP_CHAIN_DESC sc{};GPU(chain->GetDesc(&sc));
-  if(!sc.Windowed||!sc.OutputWindow||sc.BufferDesc.Width<32||sc.BufferDesc.Height<32)return false;
+  if(!sceneSupported(sc))return false;
   ComPtr<ID3D11Device> a;GPU(chain->GetDevice(IID_PPV_ARGS(&a)));
   frameWidth=sc.BufferDesc.Width;frameHeight=sc.BufferDesc.Height;
   if(!presenter.initialize(a.Get(),sc.OutputWindow,frameWidth,frameHeight,DXGI_FORMAT_R8G8B8A8_UNORM,2,0,false))return false;
@@ -41,15 +47,17 @@ struct Output {
   source=chain;return true;
  }
  ~Output(){
+  if(active())active()->runtime.probe.boundary(false,true);
   presenter.bridge().waitGpuIdle();
 
  }
 };
 thread_local std::unique_ptr<Output> output;
 // Start in DX11. Require a release before accepting the first F6 press.
-thread_local bool nativeSelected=true,held=true;
+thread_local MapRoute choice;
+thread_local bool held=true;
+thread_local feed::LightModes lightModes;
 thread_local bool showStatus=true,statusHeld=false;
-thread_local const void* unavailable=nullptr;
 thread_local bool busy=false;
 }
 Router* sceneFixture() noexcept{
@@ -60,7 +68,6 @@ Router* sceneFixture() noexcept{
 }
 void sceneStop(const void* chain) noexcept{
  if(busy)return;
- if(chain==unavailable)unavailable=nullptr;
  if(output&&output->source==chain){
   busy=true;output.reset();busy=false;
  }
@@ -72,6 +79,9 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
  try{
   DXGI_SWAP_CHAIN_DESC sc{};
   if(FAILED(source->GetDesc(&sc))||!sc.OutputWindow)return false;
+  lightModes.update((GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
+                    (GetAsyncKeyState(VK_F8)&0x8000)!=0,(GetAsyncKeyState(VK_F10)&0x8000)!=0,
+                    GetForegroundWindow()==sc.OutputWindow);
   bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
   if(statusDown&&!statusHeld&&GetForegroundWindow()==sc.OutputWindow)showStatus=!showStatus;
   statusHeld=statusDown;
@@ -79,21 +89,35 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   bool toggle=f6&&!held&&GetForegroundWindow()==sc.OutputWindow&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
   held=f6;
   result=S_OK;
-  if(toggle){
-   nativeSelected=!nativeSelected;
-   unavailable=nullptr;
-
-   if(output){auto& r=*sceneFixture();r.reset();r.r.grid.gate={};r.compareNative=nativeSelected;}
+  const bool native=choice.native(navigationMapActive(),toggle);
+  static thread_local bool held11=false;
+  bool key11=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_F11)&0x8000);
+  bool arm11=key11&&!held11&&GetForegroundWindow()==sc.OutputWindow;
+  held11=key11;
+  auto profile=[&](Runtime& rt,bool valid){
+   rt.probe.boundary(valid);
+   auto& ts=rt.renderer.times;
+   if(arm11&&!ts.remaining&&!ts.pending()&&rt.probe.arm(rt.c.Get(),native)){
+    if(!native)ts.start(rt.queue.Get());
+   }
+  };
+  if(output){
+   auto& r=*sceneFixture();
+   if(native==r.compareNative&&native)profile(r.r,true);
+  if(r.compareNative!=native){
+    r.r.probe.boundary(false,true);r.r.renderer.times.remaining=0;
+  // Present the last frame of the old route. Switch only at this frame boundary.
+    r.effects=EffectProbe{};r.reset();r.r.grid.gate={};r.compareNative=native;
+    return false;
+   }
   }
-  if(nativeSelected){return false;}
+  if(native)return false;
   if(output&&(sc.BufferDesc.Width!=frameWidth||sc.BufferDesc.Height!=frameHeight))output.reset();
-  if(source==unavailable){Sleep(10);return true;}
-  if(!output){
-   auto next=std::make_unique<Output>();
-   if(!next->start(source)){unavailable=source;return true;}
-   output=std::move(next);return true;
-  }
+  if(!output)return startScene(output,source,choice);
   auto& route=*sceneFixture();
+  const unsigned displayed=route.r.lightBits;
+  route.r.lightBits=lightModes.bits();
+
   ComPtr<ID3D11Texture2D> back;
   bool valid=route.state==Router::overlay && route.post.step==11 &&
     SUCCEEDED(source->GetBuffer(0,IID_PPV_ARGS(&back))) && back==route.post.last;
@@ -105,12 +129,34 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
     D3D11_RECT rect{12,12,44,20};
     const float live[4]={.01f,1.f,.04f,1};
     route.r.c->ClearView(view.Get(),live,&rect,1);
+    const float amber[4]={1.f,.42f,0,1},cyan[4]={0,.8f,1.f,1};
+    D3D11_RECT reduced{48,12,60,20},ambient{64,12,76,20};
+    if(displayed&16)route.r.c->ClearView(view.Get(),amber,&reduced,1);
+    if(displayed&32)route.r.c->ClearView(view.Get(),cyan,&ambient,1);
    }
+  }
+  profile(route.r,valid);
+  auto& probe=route.effects;
+  static thread_local bool probeHeld=false;
+  bool key=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_F7)&0x8000);
+  bool arm=key&&!probeHeld&&GetForegroundWindow()==sc.OutputWindow;
+  probeHeld=key;
+  if(arm||probe.until){
+   probe.finish(valid);
+   auto now=GetTickCount64();auto bits=effectFlags();
+   if(arm && (GetAsyncKeyState(VK_SHIFT)&0x8000))probe.armBurst(now,bits);
+   else if(arm)probe.arm(now,bits);
+   probe.tick(now,bits);
   }
   route.reset();
   if(!valid){output->active()->runtime.c->Flush();Sleep(1);return true;}
   // Let the observer present the verified result once on the game's swapchain.
   return false;
- }catch(...){output.reset();unavailable=source;result=E_FAIL;return true;}
+ }catch(...){output.reset();choice.manualDX11=true;result=S_OK;return false;}
 }
 }
+
+
+
+
+

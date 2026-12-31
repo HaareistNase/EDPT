@@ -2,6 +2,7 @@
 #include "gpu_router.h"
 #include <memory>
 namespace feed {
+bool batchWritesTracked(ID3D11DeviceContext*) noexcept;
 // One routing scope on the immediate render thread. Other contexts stay untouched.
 struct Events {
  inline static thread_local Router* current=nullptr;
@@ -14,8 +15,17 @@ struct Events {
  Events(const Events&)=delete;
  ~Events(){if(live.lock()==lifetime)current=nullptr;}
  static bool owns(ID3D11DeviceContext* c){return !live.expired()&&current&&current->r.c.Get()==c;}
+ static void beforeWrite(ID3D11DeviceContext* c,ID3D11Resource* dst) noexcept{
+  if(!owns(c)||current->state!=Router::geometry)return;
+  auto& r=current->r;auto& m=r.tri;
+  if(m.flushing||m.jobs.empty()||(dst&&!m.reads.contains(dst)))return;
+  try{m.flushBatch(r.c.Get(),r.stream.idSource.Get());}
+  catch(...){current->reject();}
+ }
  static void bind(ID3D11DeviceContext* c) noexcept{
   if(!owns(c))return;
+  auto& m=current->r.tri;
+  if(m.batching&&!m.jobs.empty()&&!batchWritesTracked(c)){current->reject();return;}
   try{current->bindings();}catch(...){current->reject();}
  }
  static void unsupported(ID3D11DeviceContext* c) noexcept{
@@ -23,6 +33,13 @@ struct Events {
  }
  template<class Draw> static bool submit(ID3D11DeviceContext* c,UINT n,UINT instances,UINT first,Draw original,UINT start=0,INT baseVertex=0){
   if(!owns(c))return false;
+  if(current->state==Router::geometry){
+   auto& m=current->r.tri;
+   const bool tracked=batchWritesTracked(c);
+   if(m.batching&&!tracked&&!m.jobs.empty())current->reject();
+   m.batching=tracked;
+  }
+  if(current->effects.recording)current->effects.observe(c,n,instances,UINT(current->state));
   bool sent=false;
   try{current->draw(n,instances,[&]{sent=true;original();},first,start,baseVertex);}
   catch(...){current->reject();if(!sent)original();}

@@ -1,0 +1,56 @@
+diff --git a/src/d3d11_proxy.cpp b/src/d3d11_proxy.cpp
+index bae117c..ed28843 100644
+--- a/src/d3d11_proxy.cpp
++++ b/src/d3d11_proxy.cpp
+@@ -29,6 +29,20 @@
+ #include <intrin.h>
+ 
+ namespace {
++
++using EdptCreateLayoutFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*,const D3D11_INPUT_ELEMENT_DESC*,UINT,const void*,SIZE_T,ID3D11InputLayout**);
++std::atomic<EdptCreateLayoutFn> edpt_original_layout{nullptr};
++HRESULT STDMETHODCALLTYPE edptCreateLayout(ID3D11Device* dev,const D3D11_INPUT_ELEMENT_DESC* d,UINT count,const void* code,SIZE_T size,ID3D11InputLayout** layout){
++    auto forward=edpt_original_layout.load(std::memory_order_acquire);if(!forward)return E_FAIL;
++    auto hr=forward(dev,d,count,code,size,layout);
++    if(SUCCEEDED(hr)&&layout&&*layout&&d&&count<=32){try{
++        std::string s="semantic,index,format,slot,offset,class,step\n";
++        for(UINT i=0;i<count;++i){const auto& e=d[i];s+=e.SemanticName?e.SemanticName:"";s+=","+std::to_string(e.SemanticIndex)+","+std::to_string(e.Format)+","+std::to_string(e.InputSlot)+","+std::to_string(e.AlignedByteOffset)+","+std::to_string(e.InputSlotClass)+","+std::to_string(e.InstanceDataStepRate)+"\n";}
++        const GUID guid={0x1e7a5221,0x94b2,0x4c18,{0x8a,0x22,0x91,0x55,0x37,0x42,0x11,0x09}};
++        (*layout)->SetPrivateData(guid,static_cast<UINT>(s.size()),s.data());
++    }catch(...) {}}
++    return hr;
++}
+ using CreateBufferFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_BUFFER_DESC*,
+     const D3D11_SUBRESOURCE_DATA*, ID3D11Buffer**);
+ using CreateTexture2DFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*,
+@@ -337,6 +351,16 @@ void hookShaderCreation(ID3D11Device* device) {
+                 pixel_hooked = replaced == reinterpret_cast<void*>(pixel_forward);
+             }
+         }
++
++        constexpr size_t edpt_layout_slot=11;
++        auto edpt_layout_forward=reinterpret_cast<EdptCreateLayoutFn>(table[edpt_layout_slot]);
++        if(edpt_layout_forward&&edpt_layout_forward!=&edptCreateLayout){
++            edpt_original_layout.store(edpt_layout_forward,std::memory_order_release);
++            if(VirtualProtect(table+edpt_layout_slot,sizeof(void*),PAGE_READWRITE,&old_protection)){
++                InterlockedCompareExchangePointer(reinterpret_cast<PVOID volatile*>(table+edpt_layout_slot),reinterpret_cast<void*>(&edptCreateLayout),reinterpret_cast<void*>(edpt_layout_forward));
++                VirtualProtect(table+edpt_layout_slot,sizeof(void*),old_protection,&ignored);
++            }
++        }
+         constexpr size_t sampler_slot = 23;
+         bool sampler_hooked = false;
+         auto sampler_forward = reinterpret_cast<CreateSamplerStateFn>(table[sampler_slot]);
+diff --git a/src/nvidia_sl_fg_backend.cpp b/src/nvidia_sl_fg_backend.cpp
+index 40454ee..79eb22e 100644
+--- a/src/nvidia_sl_fg_backend.cpp
++++ b/src/nvidia_sl_fg_backend.cpp
+@@ -1847,7 +1847,9 @@ void NvidiaStreamlineFgBackend::setDlssgPreset(DlssgPreset preset) {
+         impl_->snapshot.requestedPreset = clean;
+         if (impl_->initialized) {
+             impl_->presetRecreatePending = true;
++#if defined(EDPE_ENABLE_STREAMLINE) && EDPE_ENABLE_STREAMLINE
+             impl_->hasCachedDlssgOpts = false;
++#endif
+             impl_->forceResetNext = true;
+         }
+     }

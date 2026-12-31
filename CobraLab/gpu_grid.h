@@ -70,10 +70,10 @@ struct Grid {
   if(area&&spot==32)tubes+=n;
   count+=n;return true;
  }
- void publish(ID3D11DeviceContext* c){
+ void publish(ID3D11DeviceContext* c,bool ambient){
   bool inside=gate.update(spots,points);
   approach=!inside && spots && tubes;
-  UINT size[4]={count,UINT(inside),UINT(approach)};
+  UINT size[4]={count,UINT(inside),UINT(approach),UINT(ambient)};
 
   c->UpdateSubresource(params.Get(),0,nullptr,size,0,0);
   c->CSSetShader(cs.Get(),nullptr,0);c->CSSetConstantBuffers(1,1,params.GetAddressOf());

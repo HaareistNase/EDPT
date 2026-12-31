@@ -4,6 +4,7 @@
 #include "gpu_times.h"
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
+#include "feed_generated/station70.h"
 #endif
 namespace feed {
 struct Renderer {
@@ -12,12 +13,12 @@ struct Renderer {
  ComPtr<ID3D12Device5> device;
  ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
- ComPtr<ID3D12PipelineState> pipeline;
+ ComPtr<ID3D12PipelineState> pipeline,baselinePS;
  ComPtr<ID3D12DescriptorHeap> heap;
  D3D12_RAYTRACING_GEOMETRY_DESC geo{};
  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bottom{},top{};
  D3D12_PLACED_SUBRESOURCE_FOOTPRINT positionFootprint{};
- UINT maxVertices=0;
+ UINT maxVertices=0,dispatchWidth=0,dispatchHeight=0;
  ComPtr<ID3D12Resource> buffer(UINT64 size,D3D12_RESOURCE_STATES state,bool writable=false,bool cpu=false){
   D3D12_HEAP_PROPERTIES h{};h.Type=cpu?D3D12_HEAP_TYPE_UPLOAD:D3D12_HEAP_TYPE_DEFAULT;
   D3D12_RESOURCE_DESC b{};b.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;b.Width=size;b.Height=b.DepthOrArraySize=b.MipLevels=b.SampleDesc.Count=1;
@@ -26,7 +27,8 @@ struct Renderer {
   GPU(device->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&b,state,nullptr,IID_PPV_ARGS(&result)));
   return result;
  }
- void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Lighting& lights,bool lit,TriangleMaterials& tri){
+ void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Shared& headBefore,Shared& headAfter,Lighting& lights,bool lit,TriangleMaterials& tri){
+  dispatchWidth=(frameWidth+7)/8;dispatchHeight=(frameHeight+7)/8;
   device=d;maxVertices=stream.capacity/3*3;
   const auto geometryDesc=stream.geometry.resource->GetDesc();
   d->GetCopyableFootprints(&geometryDesc,0,1,0,&positionFootprint,nullptr,nullptr,nullptr);
@@ -42,7 +44,9 @@ struct Renderer {
   d->GetRaytracingAccelerationStructurePrebuildInfo(&top.Inputs,&b);
   blas=buffer(a.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,true);
   tlas=buffer(b.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,true);
-  scratch=buffer(std::max(a.ScratchDataSizeInBytes,b.ScratchDataSizeInBytes),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
+  // Allocate non-overlapping scratch space for BLAS and TLAS in the same heap.
+  const UINT64 bottomBytes=(a.ScratchDataSizeInBytes+255ull)&~255ull;
+  scratch=buffer(bottomBytes+b.ScratchDataSizeInBytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
   instance=buffer(64,D3D12_RESOURCE_STATE_GENERIC_READ,false,true);
   D3D12_RAYTRACING_INSTANCE_DESC inst{};inst.InstanceMask=255;
   for(int j=0;j<3;j++)inst.Transform[j][j]=1;
@@ -51,9 +55,10 @@ struct Renderer {
   top.Inputs.InstanceDescs=instance->GetGPUVirtualAddress();
   top.DestAccelerationStructureData=tlas->GetGPUVirtualAddress();
   bottom.DestAccelerationStructureData=blas->GetGPUVirtualAddress();
-  top.ScratchAccelerationStructureData=bottom.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
+  bottom.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
+  top.ScratchAccelerationStructureData=bottom.ScratchAccelerationStructureData+bottomBytes;
   D3D12_HEAP_PROPERTIES h{};h.Type=D3D12_HEAP_TYPE_DEFAULT;
-  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,16,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,18,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
   GPU(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
   if(lit){
    detailSource=tri.detailBC4.resource;
@@ -75,8 +80,10 @@ struct Renderer {
    d->CreateShaderResourceView(glare.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(cones.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(planet.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(headBefore.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(headAfter.resource.Get(),nullptr,cpu);cpu.ptr+=step;
   }else throw std::logic_error("full scene required");
-  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,15,0,12}};
+  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,15,0,12}};
   D3D12_ROOT_PARAMETER params[4]{};
   params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
   params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={4,ranges};
@@ -102,12 +109,29 @@ struct Renderer {
   D3D12_COMPUTE_PIPELINE_STATE_DESC pd{root.Get(),{code.data(),code.size()}};
 #endif
   GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&pipeline)));
+#if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
+  pd.CS={stationShader70,sizeof(stationShader70)};
+  GPU(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&baselinePS)));
+#endif
  }
- void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers){
+ #include "reference66.inl"
+ void record(ID3D12GraphicsCommandList4* l,const Stream& s,UINT layers,bool baseline=false,bool reuse=false){
+  times.stamp(l,0);
   if(!s.count||s.count%3||s.count>maxVertices)throw std::invalid_argument("invalid geometry");
   auto transition=[&](ID3D12Resource* res,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){
    D3D12_RESOURCE_BARRIER x{};x.Transition={res,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,a,b};l->ResourceBarrier(1,&x);
   };
+  D3D12_TEXTURE_COPY_LOCATION dst{},src{};dst.pResource=positions.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  src.pResource=s.geometry.resource.Get();dst.PlacedFootprint=positionFootprint;
+  D3D12_BOX box{0,0,0,Stream::width,(s.count+Stream::width-1)/Stream::width,1};
+  if(!reuse)l->CopyTextureRegion(&dst,0,0,0,&src,&box);
+  transition(positions.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  geo.Triangles.VertexCount=s.count;
+  D3D12_RESOURCE_BARRIER fence{};fence.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  l->ResourceBarrier(1,&fence);
+  times.stamp(l,1);
+  if(!reuse)l->BuildRaytracingAccelerationStructure(&bottom,0,nullptr);
+  // Independent detail levels can copy while the BLAS builds.
   if(detailChain){
    transition(detailChain.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
    D3D12_TEXTURE_COPY_LOCATION from{},to{};
@@ -118,27 +142,26 @@ struct Renderer {
    }
    transition(detailChain.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   }
-  D3D12_TEXTURE_COPY_LOCATION dst{},src{};dst.pResource=positions.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-  src.pResource=s.geometry.resource.Get();dst.PlacedFootprint=positionFootprint;
-  D3D12_BOX box{0,0,0,Stream::width,(s.count+Stream::width-1)/Stream::width,1};
-  l->CopyTextureRegion(&dst,0,0,0,&src,&box);
-  transition(positions.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  geo.Triangles.VertexCount=s.count;
-  D3D12_RESOURCE_BARRIER fence{};fence.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  if(!reuse){
+  fence.UAV.pResource=blas.Get();
   l->ResourceBarrier(1,&fence);
-  l->BuildRaytracingAccelerationStructure(&bottom,0,nullptr);l->ResourceBarrier(1,&fence);
+  fence.UAV.pResource=tlas.Get();
   l->BuildRaytracingAccelerationStructure(&top,0,nullptr);l->ResourceBarrier(1,&fence);
+  }
+  times.stamp(l,2);
   l->SetComputeRootSignature(root.Get());
-  l->SetPipelineState(pipeline.Get());
+  l->SetPipelineState(baseline&&baselinePS?baselinePS.Get():pipeline.Get());
   l->SetDescriptorHeaps(1,heap.GetAddressOf());
   l->SetComputeRoot32BitConstant(3,layers,0);
   l->SetComputeRootShaderResourceView(0,tlas->GetGPUVirtualAddress());
   l->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart());
   l->SetComputeRootShaderResourceView(2,positions->GetGPUVirtualAddress());
   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-  l->Dispatch((frameWidth+7)/8,(frameHeight+7)/8,1);
+  l->Dispatch(dispatchWidth,dispatchHeight,1);
+  times.stamp(l,3);
   transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
   transition(positions.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
  }
 };
 }
+

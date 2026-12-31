@@ -1,18 +1,25 @@
 #pragma once
 #include <chrono>
+#include <exception>
 #include "triangle_material.h"
 #include "gpu_draw.h"
 #include "gpu_panels.h"
 #include "gpu_grid.h"
 #include "planet.h"
+  #include "pipeline_probe.h"
+#include "hdr_pair.h"
 namespace feed {
 // One immediate-context producer and one direct queue on the same adapter.
 struct Runtime {
+  PipelineProbe probe;
+  HdrPair pair;
  ComPtr<ID3D11Buffer> viewportCB;
  Timeline sync;
  Stream stream;
  Shared traced;
- Shared albedo,hud,preFlare,glare,sky,cones;
+ Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter;
+ unsigned lightBits=48;
+ bool hasHeadlight=false;
  ComPtr<ID3D11RenderTargetView> coneTarget;
  Lighting lights;
  TriangleMaterials tri;
@@ -30,6 +37,7 @@ struct Runtime {
  Commands commands[FrameTimes::slots];
  ComPtr<ID3DDeviceContextState> isolated;
  UINT64 done=0;
+ UINT reusableVertices=0,comparisonDelay=0;
  bool full=false,active=false,materials=false;
  void init(ID3D11Device5* a,ID3D11DeviceContext4* ctx,ID3D12Device5* d,ID3D12CommandQueue* q,ID3DBlob* convert,ID3DBlob* isolate,ID3DBlob* cluster,ID3DBlob* decoder){
   c=ctx;queue=q;full=isolate!=nullptr;
@@ -46,6 +54,8 @@ struct Runtime {
   if(full){
    cones.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
    GPU(a->CreateRenderTargetView(cones.texture.Get(),nullptr,&coneTarget));
+   headBefore.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
+   headAfter.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
    preFlare.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
    glare.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
   }
@@ -62,7 +72,7 @@ struct Runtime {
   if(!(support.Support2&D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))throw std::runtime_error("HDR store unavailable");
   traced.init(a,d,frameWidth,frameHeight,support.Format,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
   renderer.hdr=traced.resource;
-  renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,lights,full,tri);
+  renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,headBefore,headAfter,lights,full,tri);
   for(auto& x:commands){
    GPU(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&x.alloc)));
    GPU(d->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,x.alloc.Get(),nullptr,IID_PPV_ARGS(&x.list)));
@@ -77,6 +87,13 @@ struct Runtime {
    GPU(sync.second->SetEventOnCompletion(target,nullptr));
   }
   GPU(renderer.device->GetDeviceRemovedReason());
+  if(pair.owner==int(index)){
+   int diff=pair.compare();
+   auto& row=probe.rows[pair.row];
+   if(row.at==pair.key)row.different=diff;
+   if(pair.row>=PipelineProbe::capacity-PipelineProbe::blockSize||!probe.target)pair.staging.Reset();
+  }
+  times.collect(index);
   times.slot[index].ready=0;
  }
  void drain(){
@@ -87,8 +104,9 @@ struct Runtime {
  void begin(){
   if(active)throw std::logic_error("duplicate begin");
   // trace() already queued the wait before copying HDR on this same context.
-  hasCones=hasFlare=false;planet.begin();
-  tri.begin();if(full){UINT zero[4]{};c->ClearUnorderedAccessViewUint(tri.links.Get(),zero);}
+  probe.mark(PipelineProbe::geometry);
+  hasHeadlight=hasCones=hasFlare=false;planet.begin();
+  tri.begin();
   grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;panels.begin();materials=false;active=true;
  }
  void inputs(ID3D11Texture2D* base,const std::array<ComPtr<ID3D11Texture2D>,3>& maps){
@@ -114,38 +132,145 @@ struct Runtime {
   c->CopyResource(scene,traced.texture.Get());
   c->SwapDeviceContextState(saved.Get(),nullptr);
  }
+ // One producer and one recorder. No DX11 calls on the worker. Join before
+ // submitting the list, on failure and before any slot or runtime can be reused.
+ struct RecordJob {
+  Runtime& rt;
+  UINT layers,lights;
+  long long qpc;
+  PTP_WORK work=nullptr;
+  bool threaded=false,reuse=false;
+  bool use70()const{return rt.probe.active&&rt.probe.active->path==70;}
+  void render(ID3D12GraphicsCommandList4* l,bool a){
+   rt.renderer.record(l,rt.stream,layers,a,reuse&&!a);
+  }
+  long long retireTicks=0,recordTicks=0;
+  std::exception_ptr failure;
+  void record(){
+   auto& ts=rt.renderer.times;
+   const bool a=use70();
+   ts.current=UINT((rt.done/2)%FrameTimes::slots);
+   auto start=qpc?PipelineProbe::now():0;
+   rt.retire(ts.current);
+   auto middle=qpc?PipelineProbe::now():0;
+   auto& cmd=rt.commands[ts.current];
+   GPU(cmd.alloc->Reset());GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
+   // The alternate path runs before starting the selected path's timestamps.
+   // Both use this one set of captured inputs and the same feature flags.
+   auto& pair=rt.pair;
+   bool check=rt.probe.active&&!rt.probe.native&&rt.probe.count%PipelineProbe::blockSize==0;
+   if(check){
+    rt.probe.active->different=-2;
+    check=pair.init(rt.renderer.device.Get(),rt.renderer.hdr.Get());
+   }
+   if(check){
+    render(cmd.list.Get(),!a);
+    pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),0);
+   }
+   ts.begin(rt.stream.count,lights,rt.lightBits,qpc);
+   render(cmd.list.Get(),a);
+   if(check){
+    pair.copy(cmd.list.Get(),rt.renderer.hdr.Get(),1);
+    pair.owner=int(ts.current);pair.row=rt.probe.count;pair.key=qpc;
+   }
+   GPU(cmd.list->Close());
+   if(qpc){retireTicks=middle-start;recordTicks=PipelineProbe::now()-middle;}
+  }
+  static void CALLBACK invoke(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK) noexcept {
+   auto& self=*static_cast<RecordJob*>(context);
+   try{self.record();}catch(...){self.failure=std::current_exception();}
+  }
+  void replaceWithReuse(){
+   auto& cmd=rt.commands[rt.renderer.times.current];
+   GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
+   reuse=true;
+   render(cmd.list.Get(),false);
+   GPU(cmd.list->Close());
+  }
+  void start(){
+   work=CreateThreadpoolWork(invoke,this,nullptr);
+   threaded=work!=nullptr;
+   if(work)SubmitThreadpoolWork(work);
+  }
+  void wait() noexcept {
+   if(work){WaitForThreadpoolWorkCallbacks(work,FALSE);CloseThreadpoolWork(work);work=nullptr;}
+  }
+  void join(){
+   if(!threaded)record();
+   wait();
+   if(failure)std::rethrow_exception(failure);
+  }
+  ~RecordJob(){wait();}
+ };
  void trace(ID3D11Texture2D* scene,bool beforeHud=false){
   if(!active||!stream.count||(full&&(!materials||(beforeHud?(!panels.effects||hasFlare):panels.next!=4))))throw std::logic_error("incomplete frame");
   ComPtr<ID3DDeviceContextState> prev;
   c->SwapDeviceContextState(isolated.Get(),&prev);
   c->CSSetConstantBuffers(3,1,viewportCB.GetAddressOf());
-  if(full)grid.publish(c.Get());
+  RecordJob job{*this,UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|lightBits,
+                grid.count,probe.active?probe.active->at:0};
+  // Keep the worker on the normal Path70 schedule. Skip even the GPU
+  // comparison if the previous consumer is still in flight.
+  const bool compare=stream.checked&&stream.count==reusableVertices&&!comparisonDelay&&!job.use70()
+      &&(!probe.active||probe.count%PipelineProbe::blockSize!=0)
+      &&sync.second->GetCompletedValue()==done;
+  reusableVertices=0;
+  if(comparisonDelay)--comparisonDelay;
+  job.start();
+  probe.mark(PipelineProbe::grid);
+  if(full)grid.publish(c.Get(),(lightBits&32)!=0);
+  probe.mark(PipelineProbe::panels);
   if(full&&!beforeHud)panels.publish(c.Get());
+  probe.mark(PipelineProbe::stream);
   ID3D11ShaderResourceView* lens=full&&grid.count?grid.view.Get():nullptr;
   c->CSSetShaderResources(11,1,&lens);
   if(full)c->CSSetUnorderedAccessViews(3,1,tri.coords.GetAddressOf(),nullptr);
-  stream.publish(c.Get());
+  stream.publish(c.Get(),compare);
   ID3D11UnorderedAccessView* clearUV=nullptr;c->CSSetUnorderedAccessViews(3,1,&clearUV,nullptr);
   lens=nullptr;
   c->CSSetShaderResources(11,1,&lens);
   c->SwapDeviceContextState(prev.Get(),nullptr);
-  GPU(c->Signal(sync.first.Get(),done+1));c->Flush();
-  // D3D11 and D3D12 still serialize shared textures through the timeline.
-  // Only CPU command recording overlaps the preceding GPU submission.
+  auto sample=probe.active;
+  probe.mark(PipelineProbe::signal);
+  long long t=0;
+  if(sample){sample->bits=lightBits;sample->vertices=stream.count;sample->lights=grid.count;t=PipelineProbe::now();}
+  auto split=[&](UINT i){if(sample){auto n=PipelineProbe::now();sample->cpu[i]+=n-t;t=n;}};
+  if(sample){
+   sample->behind=sync.second->GetCompletedValue()<done;
+   t=PipelineProbe::now();
+  }
+  GPU(c->Signal(sync.first.Get(),done+1));split(PipelineProbe::signalCpu);c->Flush();
+  split(PipelineProbe::flush);
+  job.join();
+  // Only a completed producer for THIS submission can prove equality.
+  // Never poll, flush again, or use a stale result. The closed fallback
+  // list has not been submitted. Replace it only on a proven match.
+  if(compare){
+   UINT dirty=~0u;
+   if(sync.second->GetCompletedValue()==done+1 && stream.identical(c.Get(),dirty)){
+    job.replaceWithReuse();
+   }else comparisonDelay=dirty==~0u?63:31;
+  }
+  split(PipelineProbe::joinCpu);
+  if(sample){
+   sample->asyncRecord=job.threaded;sample->reuseAS=job.reuse;
+   sample->cpu[PipelineProbe::retire]=job.retireTicks;
+   LARGE_INTEGER hz;QueryPerformanceFrequency(&hz);
+   sample->recordUs=UINT(job.recordTicks*1000000.0/hz.QuadPart);
+  }
   auto& times=renderer.times;
-  times.current=UINT((done/2)%FrameTimes::slots);
-  retire(times.current);
-  auto& alloc=commands[times.current].alloc;
   auto& l=commands[times.current].list;
-  GPU(alloc->Reset());GPU(l->Reset(alloc.Get(),nullptr));
-  renderer.record(l.Get(),stream,UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2);GPU(l->Close());
   GPU(queue->Wait(sync.second.Get(),done+1));
   ID3D12CommandList* list=l.Get();queue->ExecuteCommandLists(1,&list);
   GPU(queue->Signal(sync.second.Get(),done+2));done+=2;active=false;
   times.slot[times.current].ready=done;
+  reusableVertices=stream.count;
   // The next producer signal follows this copy on the immediate context.
+  split(PipelineProbe::submit);
   GPU(c->Wait(sync.first.Get(),done));
+  split(PipelineProbe::wait);probe.mark(PipelineProbe::resume);
   copyHDR(scene);
+  probe.mark(PipelineProbe::hdr);
  }
 };
 }

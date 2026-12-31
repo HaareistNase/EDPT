@@ -9,6 +9,7 @@
 #include <vector>
 #include <iostream>
 #include <stdexcept>
+#include "feed_generated/same.h"
 namespace feed {
 // One live Output per render thread. ResizeBuffers destroys it before reinitialization.
 inline thread_local UINT frameWidth=3840,frameHeight=2160;
@@ -58,8 +59,36 @@ struct Stream {
  ComPtr<ID3D11ComputeShader> convert;
  Shared geometry;
  UINT capacity=0,count=0;
+ // Compare converted float bit patterns, including signed zeros. Tail
+ // padding can only force an extra rebuild; it cannot conceal a changed vertex.
+ ComPtr<ID3D11ComputeShader> checked;
+ ComPtr<ID3D11Buffer> change,staging;
+ ComPtr<ID3D11UnorderedAccessView> flag;
+ void initComparison(ID3D11Device* dev,UINT rows){
+  D3D11_FEATURE_DATA_FORMAT_SUPPORT2 fmt{DXGI_FORMAT_R32G32B32A32_FLOAT};
+  if(FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2,&fmt,sizeof(fmt)))||
+     !(fmt.OutFormatSupport2&D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD))return;
+  D3D11_BUFFER_DESC b{4*((rows+2)/3),D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS};
+  if(FAILED(dev->CreateBuffer(&b,nullptr,&change)))return;
+  D3D11_UNORDERED_ACCESS_VIEW_DESC u{};
+  u.Format=DXGI_FORMAT_R32_UINT;u.ViewDimension=D3D11_UAV_DIMENSION_BUFFER;u.Buffer.NumElements=b.ByteWidth/4;
+  if(FAILED(dev->CreateUnorderedAccessView(change.Get(),&u,&flag)))return;
+  b.BindFlags=0;b.Usage=D3D11_USAGE_STAGING;b.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+  if(FAILED(dev->CreateBuffer(&b,nullptr,&staging)))return;
+  dev->CreateComputeShader(sameShader,sizeof(sameShader),nullptr,&checked);
+ }
+ bool identical(ID3D11DeviceContext* ctx,UINT& dirty){
+  D3D11_MAPPED_SUBRESOURCE map{};
+  if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map)))return false;
+  dirty=0;
+  for(UINT i=0;i<(count/3+width-1)/width;++i)
+   dirty+=static_cast<const UINT*>(map.pData)[i]!=0;
+  const bool same=dirty==0;
+  ctx->Unmap(staging.Get(),0);return same;
+ }
  void init(ID3D11Device* dev,ID3D12Device* dx,UINT rows,ID3DBlob* cs){
   if(!rows||rows>16384)throw std::invalid_argument("stream size");
+  initComparison(dev,rows);
   capacity=width*rows;
   D3D11_BUFFER_DESC b{};b.ByteWidth=capacity*16;b.BindFlags=D3D11_BIND_STREAM_OUTPUT|D3D11_BIND_SHADER_RESOURCE;
   GPU(dev->CreateBuffer(&b,nullptr,&positions));
@@ -72,7 +101,7 @@ struct Stream {
   GPU(dev->CreateShaderResourceView(uvStream.Get(),&srv,&uvSource));
   b.ByteWidth=capacity*16;
   GPU(dev->CreateBuffer(&b,nullptr,&idStream));
-  srv.Format=DXGI_FORMAT_R32_UINT;srv.Buffer.NumElements=capacity*4;
+  srv.Format=DXGI_FORMAT_R32G32B32A32_UINT;srv.Buffer.NumElements=capacity;
   GPU(dev->CreateShaderResourceView(idStream.Get(),&srv,&idSource));
   geometry.init(dev,dx,width,rows,DXGI_FORMAT_R32G32B32A32_FLOAT,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
   GPU(dev->CreateUnorderedAccessView(geometry.texture.Get(),nullptr,&dest));
@@ -122,15 +151,24 @@ struct Stream {
   count+=vertices*instances;return true;
  }
  // Call on an isolated compute context after all geometry and before signalling.
- void publish(ID3D11DeviceContext* ctx){
-  ctx->CSSetShader(convert.Get(),nullptr,0);
+ void publish(ID3D11DeviceContext* ctx,bool compare=false){
+  if(compare){
+   UINT zero[4]{};ctx->ClearUnorderedAccessViewUint(flag.Get(),zero);
+   ctx->CSSetUnorderedAccessViews(1,1,flag.GetAddressOf(),nullptr);
+  }
+  ctx->CSSetShader(compare?checked.Get():convert.Get(),nullptr,0);
   ctx->CSSetShaderResources(12,1,uvSource.GetAddressOf());
   ctx->CSSetShaderResources(0,1,source.GetAddressOf());
   ctx->CSSetUnorderedAccessViews(0,1,dest.GetAddressOf(),nullptr);
   ctx->Dispatch(width/64,(count/3+width-1)/width,1);
   ID3D11ShaderResourceView* empty=nullptr;ID3D11UnorderedAccessView* none=nullptr;
   ctx->CSSetShaderResources(12,1,&empty);ctx->CSSetShaderResources(0,1,&empty);ctx->CSSetUnorderedAccessViews(0,1,&none,nullptr);
+  if(compare){
+   ctx->CSSetUnorderedAccessViews(1,1,&none,nullptr);
+   ctx->CopyResource(staging.Get(),change.Get());
+  }
   ctx->CSSetShader(nullptr,nullptr,0);
  }
 };
 }
+

@@ -1,3 +1,4 @@
+#include "map_route.h"
 #pragma once
 
 #include "elite_camera.h"
@@ -1362,6 +1363,7 @@ struct StationStatusSnapshot {
 
 class MapFocusPoller {
 public:
+    static bool navigationMapFocused() { return (snapshotBits() & kNavigationMap) != 0u; }
     static bool sideFocused() { return (snapshotBits() & kBitSide) != 0u; }
     static bool stationServicesFocused() {
         return (snapshotBits() & kBitServices) != 0u;
@@ -1436,6 +1438,7 @@ private:
     static constexpr uint32_t kBitInFighter   = 1u << 7;
     static constexpr uint32_t kBitValid       = 1u << 8;
     static constexpr uint32_t kBitAboard      = 1u << 9;
+    static constexpr uint32_t kNavigationMap = 1u << 13;
     static constexpr uint32_t kBitSide = 1u << 12;
     static constexpr uint32_t kBitServices = 1u << 11;
     static constexpr uint32_t kBitKnown       = 1u << 10;
@@ -1533,6 +1536,7 @@ private:
         m_consecReadFailures = 0u;
         uint32_t bits = 0u;
         const int focus = edpe::guiFocusValue(buf);
+        if (::feed::mapFocus(focus)) bits |= kNavigationMap;
         if (focus==1 || focus==3) bits |= kBitSide;
         if (parsed.docked && focus==5) bits |= kBitServices;
         if (parsed.mapGuiFocus) bits |= kBitMapOpen;

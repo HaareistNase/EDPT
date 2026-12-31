@@ -11,8 +11,11 @@ constexpr Digest digest(const char* hex){
  }
  return bytes;
 }
-enum class Phase {other,lamp,screen,effects,atmosphere,instruments,cabin,panel,flare,tail,volume,beam,halo,limb,arcs,clouds,air,sprites,streaks,glow,terrainEnd,displayBase,signage,padLight};
+enum class Phase {other,lamp,screen,effects,atmosphere,instruments,cabin,panel,flare,tail,volume,beam,halo,limb,arcs,clouds,air,sprites,streaks,glow,terrainEnd,displayBase,signage,padLight,alphaBatch,alphaTrail};
 inline Phase identify(Digest v,Digest p){
+ // RenderDoc 129543 events 20724/49 and 20850/98, before the cockpit.
+ if(v==digest("28d1c15bc0cffe6390166eb3afc8dd07")&&p==digest("165963de226484b7d442fc1c47784b4d"))return Phase::alphaBatch;
+ if(v==digest("d035eea99499b1e15b64d5ffd001c0f3")&&p==digest("20a662416599c976b075a40d4e94c387"))return Phase::alphaTrail;
  if(v==digest("26e00c3a39e1656d7b2ce1e9e66d7e49")&&
     (p==digest("0ea9865fc29fb66176a97189ebe940ff")||p==digest("b7ba1b05748956cfa8842a3852455a4e")))return Phase::lamp;
  if((v==digest("1707d7b5ca5dbddb8d3621fde8c7fe72")||v==digest("83a37faa1e03535f433ff1bfaf98de03"))&&

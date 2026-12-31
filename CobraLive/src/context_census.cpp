@@ -3,6 +3,9 @@ void saveCameraHistory(edpe::CameraProjection&,const edpe::CameraProjection&) no
 #include <chrono>
 #ifdef COBRA_FEED_OFFLINE
 #include "../../CobraLab/gpu_events.h"
+#ifdef COBRA_FEED_OFFLINE
+namespace feed {bool batchWritesTracked(ID3D11DeviceContext*) noexcept;}
+#endif
 #endif
 #include "context_census.h"
 #include "edpt_census.h"
@@ -23,6 +26,10 @@ void saveCameraHistory(edpe::CameraProjection&,const edpe::CameraProjection&) no
 namespace feed {
 bool dockedActive() noexcept { return edpe::cobra_camera::MapFocusPoller::getStationStatusSnapshot().docked; }
 bool sideActive() noexcept { return edpe::cobra_camera::MapFocusPoller::sideFocused(); }
+UINT effectFlags() noexcept {
+    return edpe::cobra_camera::MapFocusPoller::getStationStatusSnapshot().flags;
+}
+bool navigationMapActive() noexcept { return edpe::cobra_camera::MapFocusPoller::navigationMapFocused(); }
 bool stationServicesActive() noexcept {
     return edpe::cobra_camera::MapFocusPoller::stationServicesFocused();
 }
@@ -9443,6 +9450,9 @@ inline bool repairAuxiliarySceneConstantBuffer(float* words, size_t floatCount, 
 HRESULT STDMETHODCALLTYPE observedMap(ID3D11DeviceContext* context, ID3D11Resource* resource,
     UINT subresource, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* mapped) {
     const MapFn forward = resolveOriginalMap(context);
+#ifdef COBRA_FEED_OFFLINE
+    if(type!=D3D11_MAP_READ && feed::Events::owns(context))feed::Events::beforeWrite(context,resource);
+#endif
     const HRESULT result = forward ? forward(
         context, resource, subresource, type, flags, mapped) : E_FAIL;
     edpt_live_camera::MapExit edptMapExit{context, resource, subresource, type, mapped,
@@ -9617,6 +9627,9 @@ HRESULT STDMETHODCALLTYPE observedMap(ID3D11DeviceContext* context, ID3D11Resour
 void STDMETHODCALLTYPE observedUnmap(ID3D11DeviceContext* context, ID3D11Resource* resource,
     UINT subresource) {
     const UnmapFn forward = resolveOriginalUnmap(context);
+#ifdef COBRA_FEED_OFFLINE
+    if(feed::Events::owns(context))feed::Events::beforeWrite(context,resource);
+#endif
     edpt_live_camera::cpu_unmap(context, resource, subresource);
     const auto unmap_frame = last_present_frame.load(std::memory_order_relaxed);
     auto forwardUnmap = [&]() {
@@ -11225,6 +11238,9 @@ void STDMETHODCALLTYPE observedUpdateSubresource(ID3D11DeviceContext* context,
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
     const UpdateSubresourceFn forward = resolveOriginalUpdateSubresource(context);
+#ifdef COBRA_FEED_OFFLINE
+    if(feed::Events::owns(context))feed::Events::beforeWrite(context,pDstResource);
+#endif
     if (!s_in_edpe_present.load(std::memory_order_acquire) && isObservedImmediateContext(context))
         edpt_live_camera::cpu_update(context, pDstResource, DstSubresource, pDstBox, pSrcData);
     if (!s_in_edpe_present.load(std::memory_order_acquire) &&
@@ -16766,6 +16782,7 @@ void STDMETHODCALLTYPE observedExecuteCommandList(
     ID3D11CommandList* pCommandList,
     BOOL restoreContextState) {
 #ifdef COBRA_FEED_OFFLINE
+    if(feed::Events::owns(context))feed::Events::beforeWrite(context,nullptr);
     feed::Events::unsupported(context);
 #endif
     if(cobra_input::active) cobra_input::active->unhandled(cobra_input::Kind::commandList);
@@ -17028,6 +17045,9 @@ void rearmContextHooks() {
 }
 } // namespace
 
+#ifdef COBRA_FEED_OFFLINE
+#include "material_writes.inl"
+#endif
 bool ContextCensusIsObservedSwapChain(IDXGISwapChain* swap_chain) {
     return swap_chain && observed_swap_chain == swap_chain;
 }
@@ -18639,6 +18659,9 @@ void ContextCensusOnSwapChainRelease(IUnknown* object) {
     {
         std::lock_guard<std::mutex> hookedTablesLock(s_hooked_tables_mutex);
         const size_t clearCount = loadHookedTableCountSafe();
+#ifdef COBRA_FEED_OFFLINE
+        material_writes::installed.store(nullptr,std::memory_order_release);
+#endif
         s_hooked_table_count_guard.count.store(0, std::memory_order_release);
         for (size_t i = 0; i < clearCount; ++i) {
             if (s_context_vtable_hooks[i] && s_context_vtable_hooks[i]->isInitialized()) {
@@ -19381,6 +19404,10 @@ void ContextCensusHookContext(ID3D11DeviceContext* context) {
         s_primary_hook_ctx.store(context, std::memory_order_release);
     }
     s_hooked_table_count_guard.count.store(count + 1, std::memory_order_release);
+#ifdef COBRA_FEED_OFFLINE
+    if(is_immediate&&s_primary_hook_ctx.load(std::memory_order_acquire)==context)
+        material_writes::install(context,*s_context_vtable_hooks[count]);
+#endif
 }
 
 void ContextCensusHookDeferredContext(ID3D11DeviceContext* context) {
