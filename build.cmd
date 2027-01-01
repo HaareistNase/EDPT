@@ -5,6 +5,7 @@ if not defined EDPE_ROOT exit /b 2
 if not exist "%EDPE_ROOT%\build\EDPE_CORE.lib" exit /b 3
 cd CobraLab || exit /b 1
 if not exist feed_generated mkdir feed_generated
+fxc /nologo /T ps_5_0 /E horizon /Fh feed_generated\cockpitAO.h /Vn cockpitShader cockpit_ao.hlsl || exit /b 1
 fxc /nologo /T vs_5_0 /E fullscreen /Fh feed_generated\aaVS.h /Vn edgeVS aa.hlsl || exit /b 1
 fxc /nologo /T ps_5_0 /E smoothEdges /Fh feed_generated\aaPS.h /Vn edgePS aa.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E extractPlanet /Fh feed_generated\planet.h /Vn planetShader planet.hlsl || exit /b 1

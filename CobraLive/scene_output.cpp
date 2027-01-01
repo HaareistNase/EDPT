@@ -8,7 +8,10 @@
 #include <dcomp.h>
 namespace feed {
 #ifdef PRESENTER_TEST
-static bool dockedActive() noexcept { return false; }
+static bool testDocked=false;
+static bool dockedActive() noexcept { return testDocked; }
+static bool cockpitActive() noexcept { return false; }
+static bool footActive() noexcept { return false; }
 static bool sideActive() noexcept { return false; }
 bool testServicesFocus=false;
 static bool testNavigationMap=false;
@@ -16,6 +19,8 @@ static bool navigationMapActive() noexcept { return testNavigationMap; }
 static bool stationServicesActive() noexcept { return testServicesFocus; }
 #else
 bool dockedActive() noexcept;
+bool cockpitActive() noexcept;
+bool footActive() noexcept;
 bool sideActive() noexcept;
 bool navigationMapActive() noexcept;
 bool stationServicesActive() noexcept;
@@ -23,6 +28,7 @@ bool stationServicesActive() noexcept;
 namespace {
 // DX12 produces HDR. The original swap chain presents the verified post chain.
 struct Output {
+ bool nativeServices=false;
  IDXGISwapChain* source=nullptr; // non-owning, cleared on Resize/Release
  edpe::D3D12ProxyPresenter presenter;
  std::unique_ptr<Startup> session;
@@ -56,13 +62,14 @@ thread_local MapRoute choice;
 thread_local bool held=true;
 thread_local feed::LightModes lightModes;
 thread_local bool aaEnabled=true,aaHeld=false;
+thread_local bool cockpitAO=false,aoHeld=false;
 thread_local bool showStatus=false,statusHeld=false;
 // Read once per presentation thread. Only a changed preference triggers disk I/O.
 struct Preferences {
  wchar_t path[MAX_PATH]{};
  unsigned saved=0;
  static unsigned current() noexcept {
-  return unsigned(aaEnabled)|(unsigned(lightModes.reduced)<<1)|(unsigned(showStatus)<<2);
+  return unsigned(aaEnabled)|(unsigned(lightModes.reduced)<<1)|(unsigned(showStatus)<<2)|(unsigned(cockpitAO)<<3)|(unsigned(lightModes.ambient)<<4);
  }
  Preferences() noexcept {
 #ifdef PRESENTER_TEST
@@ -81,15 +88,17 @@ struct Preferences {
   aaEnabled=read(L"AntiAliasing",true);
   lightModes.reduced=read(L"ReducedShadows",true);
   showStatus=read(L"StatusBars",false);
+  cockpitAO=read(L"CockpitAO",false);
+  lightModes.ambient=read(L"AmbientLight",true);
   saved=current();
  }
  void saveChanges() noexcept {
   const unsigned now=current();
   if(now==saved||!path[0])return;
   saved=now; // Never retry failed writes every frame.
-  wchar_t values[96]{};
-  swprintf_s(values,L"AntiAliasing=%d%cReducedShadows=%d%cStatusBars=%d%c",
-             int(aaEnabled),0,int(lightModes.reduced),0,int(showStatus),0);
+  wchar_t values[128]{};
+  swprintf_s(values,L"AntiAliasing=%d%cReducedShadows=%d%cStatusBars=%d%cCockpitAO=%d%cAmbientLight=%d%c",
+             int(aaEnabled),0,int(lightModes.reduced),0,int(showStatus),0,int(cockpitAO),0,int(lightModes.ambient),0);
   WritePrivateProfileSectionW(L"Display",values,path);
  }
 };
@@ -123,6 +132,9 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   bool aaKey=(GetAsyncKeyState(VK_F5)&0x8000)!=0;
   if(aaKey&&!aaHeld&&(GetAsyncKeyState(VK_CONTROL)&0x8000)&&GetForegroundWindow()==sc.OutputWindow)aaEnabled=!aaEnabled;
   aaHeld=aaKey;
+  bool aoKey=(GetAsyncKeyState(VK_F7)&0x8000)!=0;
+  if(aoKey&&!aoHeld&&(GetAsyncKeyState(VK_CONTROL)&0x8000)&&GetForegroundWindow()==sc.OutputWindow)cockpitAO=!cockpitAO;
+  aoHeld=aoKey;
   bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
   if(statusDown&&!statusHeld&&GetForegroundWindow()==sc.OutputWindow)showStatus=!showStatus;
   statusHeld=statusDown;
@@ -132,7 +144,9 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   held=f6;
   result=S_OK;
   const bool map=navigationMapActive();
-  const bool native=choice.native(map,toggle);
+  const bool services=stationServicesActive();
+  if(output&&(!services||toggle))output->nativeServices=false;
+  const bool native=choice.native(map,toggle)||(output&&output->nativeServices);
   static thread_local bool held11=false;
   bool key11=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_F11)&0x8000);
   if(key11&&!held11&&GetForegroundWindow()==sc.OutputWindow)
@@ -159,6 +173,8 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   const bool filtered=route.r.filtered;route.r.aa=aaEnabled;
   const unsigned displayed=route.r.lightBits;
   route.r.lightBits=lightModes.bits();
+  route.r.onFoot=!services && footActive();
+  route.r.cockpit.enabled=cockpitAO&&!services&&cockpitActive();
 
   ComPtr<ID3D11Texture2D> back;
   bool valid=route.state==Router::overlay && route.post.step==11 &&
@@ -176,9 +192,23 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
     if(displayed&16)route.r.c->ClearView(view.Get(),amber,&reduced,1);
     if(filtered){const float purple[4]={.75f,.15f,1,1};D3D11_RECT mark{80,12,92,20};route.r.c->ClearView(view.Get(),purple,&mark,1);}
     if(displayed&32)route.r.c->ClearView(view.Get(),cyan,&ambient,1);
+    if(route.r.cockpitApplied){
+     const float gold[4]={1,.8f,.1f,1};D3D11_RECT mark{96,12,108,20};
+     route.r.c->ClearView(view.Get(),gold,&mark,1);
+    }
    }
   }
+  // A showroom may never run the flight post chain. Forward the game's
+  // intact frame and retry DX12 next frame. After a destructive menu
+  // clear, discard that frame and keep subsequent service frames native.
+  const bool showroom=!valid&&(services||dockedActive());
+  const bool cleared=route.serviceClear;
   route.reset();
+  if(showroom){
+   if(!cleared)return false;
+   output->nativeServices=services;
+   route.compareNative=services;
+  }
   if(!valid){output->active()->runtime.c->Flush();Sleep(1);return true;}
   // Let the observer present the verified result once on the game's swapchain.
   return false;
@@ -187,8 +217,3 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   return failedDX12;}
 }
 }
-
-
-
-
-

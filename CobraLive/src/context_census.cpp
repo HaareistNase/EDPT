@@ -18,6 +18,14 @@ namespace feed {bool batchWritesTracked(ID3D11DeviceContext*) noexcept;}
 #include "cobra_camera_inject.h"
 #ifdef COBRA_FEED_OFFLINE
 namespace feed {
+bool footActive() noexcept {
+    using Poller=edpe::cobra_camera::MapFocusPoller;
+    return Poller::isStatusValid() && Poller::isOnFootActive();
+}
+bool cockpitActive() noexcept {
+    using Poller=edpe::cobra_camera::MapFocusPoller;
+    return Poller::isStatusValid() && Poller::isInShipOrFighterActive() && !Poller::isOnFootActive();
+}
 bool dockedActive() noexcept { return edpe::cobra_camera::MapFocusPoller::getStationStatusSnapshot().docked; }
 bool sideActive() noexcept { return edpe::cobra_camera::MapFocusPoller::sideFocused(); }
 bool navigationMapActive() noexcept { return edpe::cobra_camera::MapFocusPoller::navigationMapFocused(); }

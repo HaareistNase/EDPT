@@ -6,7 +6,8 @@
 #include <dxgi.h>
 static bool reportKey=false,pressed=false,filterKey=false;
 static bool settingsKeys=false;
-SHORT testKey(int key){return settingsKeys&&(key==VK_CONTROL||key==VK_F5||key==VK_F8||key==VK_F9||key==VK_F10)?SHORT(0x8000): reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
+bool testAOKey=false;
+SHORT testKey(int key){return testAOKey&&(key==VK_CONTROL||key==VK_F7)?SHORT(0x8000): settingsKeys&&(key==VK_CONTROL||key==VK_F5||key==VK_F8||key==VK_F9||key==VK_F10)?SHORT(0x8000): reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
 #define GetAsyncKeyState testKey
 #define GetForegroundWindow GetDesktopWindow
 #include "CobraLive/scene_output.cpp"
@@ -52,10 +53,10 @@ int main(int argc,char** argv){
  if(argc==2){
   if(!expect(false,false))return 23;
   if(!strcmp(argv[1],"save")){
-   if(!aaEnabled||!lightModes.reduced||showStatus)return 24;
-   settingsKeys=true;
-   if(!expect(false,false)||!expect(false,false)||lightModes.ambient)return 25;
-  }else if(!lightModes.ambient||!choice.manualDX11)return 26;
+   if(!aaEnabled||!lightModes.reduced||showStatus||cockpitAO||!lightModes.ambient)return 24;
+   settingsKeys=testAOKey=true;
+   if(!expect(false,false)||!expect(false,false)||lightModes.ambient||!cockpitAO)return 25;
+  }else if(lightModes.ambient||!cockpitAO||!choice.manualDX11)return 26;
   return aaEnabled||lightModes.reduced||!showStatus?27:0;
  }
  // Only verified frames should reach Present after selecting DX12.
@@ -79,6 +80,23 @@ int main(int argc,char** argv){
  if(!expect(false,true)||!expect(false,true))return 20;
  reportKey=false;
  if(!expect(false,true))return 21;
+ testAOKey=true;
+ if(cockpitAO||!expect(false,true)||!cockpitAO||!expect(false,true)||!cockpitAO)return 32;
+ testAOKey=false;
+ if(!expect(false,true))return 33;
+ testAOKey=true;
+ if(!expect(false,true)||cockpitAO)return 34;
+ testAOKey=false;
+ testDocked=true;
+ route->reject();
+ if(!expect(false,false)||route->compareNative||choice.manualDX11)return 28;
+ testServicesFocus=true;
+ route->state=Router::overlay;route->post.step=11;route->post.last=chain.back;
+ if(!expect(false,false)||route->compareNative)return 29;
+ route->serviceClear=true;route->reject();
+ if(!expect(false,true)||!route->compareNative||!expect(false,false))return 30;
+ testServicesFocus=testDocked=false;
+ if(!expect(false,true)||route->compareNative||choice.manualDX11)return 31;
  // Services -> galaxy -> system -> orrery -> services. No key required.
  for(int focus:{5,6,7,8,5}){
   testNavigationMap=mapFocus(focus);
@@ -100,5 +118,5 @@ int main(int argc,char** argv){
  if(!expect(false,true)||sceneFixture()||!expect(true,false)||!expect(false,false))return 6;
  if(!expect(true,true)||!sceneFixture()||sceneFixture()->compareNative)return 7;
  sceneStop(&chain);
- puts("PASS simulated exclusive FHD chain, actual DX11/DX12 startup, rejected frames, failed startup held until manual F6, retry");
+ puts("PASS cockpit toggle, docked fallback, simulated exclusive FHD chain, actual DX11/DX12 startup, rejected frames, failed startup held until manual F6, retry");
 }

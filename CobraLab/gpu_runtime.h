@@ -7,6 +7,7 @@
 #include "gpu_panels.h"
 #include "gpu_grid.h"
 #include "planet.h"
+#include "cockpit_ao.h"
 #include "feed_generated/aaVS.h"
 #include "feed_generated/aaPS.h"
 namespace feed {
@@ -20,12 +21,26 @@ struct Runtime {
  Stream stream;
  Shared traced;
  bool aa=false,filterPass=false,filtered=false;
+ CockpitAO cockpit;
+ bool cockpitApplied=false;
+ void shadeCockpit(ID3D11Texture2D* ds){
+  if(!cockpit.enabled||!full||!grid.count||!ds||cockpitApplied||
+     !cockpit.prepare(ds,lights.maps[1].texture.Get()))return;
+  ComPtr<ID3DDeviceContextState> saved;
+  filterPass=true;
+  c->SwapDeviceContextState(isolated.Get(),&saved);
+  c->ClearState();
+  cockpit.draw(c.Get(),aaVS.Get(),viewportCB.Get(),grid.view.Get(),frameWidth,frameHeight);
+  c->ClearState();
+  c->SwapDeviceContextState(saved.Get(),nullptr);
+  filterPass=false;cockpitApplied=true;
+ }
  ComPtr<ID3D11VertexShader> aaVS;
  ComPtr<ID3D11PixelShader> aaPS;
  ComPtr<ID3D11ShaderResourceView> aaInput;
  Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter;
  unsigned lightBits=48;
- bool hasHeadlight=false;
+ bool onFoot=false,hasHeadlight=false,hasEnvironment=false;
  ComPtr<ID3D11RenderTargetView> coneTarget;
  Lighting lights;
  TriangleMaterials tri;
@@ -107,7 +122,7 @@ struct Runtime {
  void begin(){
   if(active)throw std::logic_error("duplicate begin");
   // trace() already queued the wait before copying HDR on this same context.
-  hasHeadlight=hasCones=hasFlare=false;planet.begin();
+  cockpitApplied=false;hasEnvironment=hasHeadlight=hasCones=hasFlare=false;planet.begin();
   tri.begin();
   grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;panels.begin();materials=false;active=true;
  }
@@ -208,7 +223,7 @@ struct Runtime {
   c->SwapDeviceContextState(isolated.Get(),&prev);
   c->CSSetConstantBuffers(3,1,viewportCB.GetAddressOf());
   const bool ground=planet.terrainReady&&planet.ready;
-  RecordJob job{*this,UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|lightBits};
+  RecordJob job{*this,UINT(onFoot)<<8|UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|UINT(hasEnvironment)<<7|lightBits};
   // The retired sample is a scheduling hint only. Never reuse from it.
   const bool adaptive=true; // Same exact reuse policy on both sides.
   const bool eligible=stream.checked&&stream.count==reusableVertices;
@@ -223,7 +238,7 @@ struct Runtime {
   reusableVertices=0;
   if(comparisonDelay)--comparisonDelay;
   job.start();
-  if(full)grid.publish(c.Get(),(lightBits&32)!=0);
+  if(full)grid.publish(c.Get(),(lightBits&32)!=0&&!hasEnvironment);
   if(full&&!beforeHud)panels.publish(c.Get());
   ID3D11ShaderResourceView* lens=full&&grid.count?grid.view.Get():nullptr;
   c->CSSetShaderResources(11,1,&lens);

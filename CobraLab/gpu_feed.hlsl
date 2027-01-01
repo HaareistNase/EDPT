@@ -151,26 +151,18 @@ void bake(uint3 p:SV_DispatchThreadID,uint3 group:SV_GroupID,uint lane:SV_GroupI
  uint metaGroups=(max(triangleCount,11u+rect.y)+63)/64;
  if(flags==512&&block<metaGroups){
   uint i=block*64+lane;
-  if(i<11)atlas[cell(uvStart+i)]=LAYER(i);
-  if(i<rect.y){
-   float4 cb=readCB(cbSlot,i);
-   if((rect.x==12||rect.x==15)&&i==35)cb.w=asuint(cb.w)!=0?1:0;
-   if(rect.x==11&&i==21)cb.y=asuint(cb.y)!=0?1:0;
-   if(rect.x>=31&&rect.x<40&&i>=12){
-    // First z slice per decal PS, from the four sample_l coordinates.
-    static const uint firstZ[7]={0,4,20,12,8,16,24};
-    uint3 xyz=uint3(0,0,firstZ[rect.x-31]+i%4);
-    cb=i<16?volA.Load(int4(xyz,0)):volB.Load(int4(xyz,0));
+  // LIT reads only mask origin/dimensions and threshold (27/42),
+  // or fade (13). Preserve half conversion and all triangle indices.
+  if(i==0){
+   if(rect.x==13)atlas[cell(uvStart+12)]=f32tof16(readCB(cbSlot,1));
+   else{
+    atlas[cell(uvStart)]=LAYER(0);
+    atlas[cell(uvStart+11)]=f32tof16(readCB(cbSlot,0));
    }
-   atlas[cell(uvStart+11+i)]=f32tof16(cb);
   }
   if(i<triangleCount){
-   uint id=firstTriangle+i,start=uvStart+11+rect.y+3*i;
-   [unroll]for(uint j=0;j<3;j++){
-    uint k=id*3+j;
-    atlas[cell(start+j)]=f32tof16(asfloat(idsIn[k]));
-   }
-   links[uint2(id%4096,id/4096)]=uint4(rect.x,0xfffffffe,uvStart,start);
+   uint id=firstTriangle+i;
+   links[uint2(id%4096,id/4096)]=uint4(rect.x,0xfffffffe,uvStart,0);
   }
   return;
  }

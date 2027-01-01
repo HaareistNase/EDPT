@@ -13,7 +13,7 @@ namespace feed {
  };
 struct Renderer {
  FrameSlots frames;
- ComPtr<ID3D12Resource> detailChain,detailSource;
+
  ComPtr<ID3D12Device5> device;
  ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
@@ -64,16 +64,9 @@ struct Renderer {
   D3D12_HEAP_PROPERTIES h{};h.Type=D3D12_HEAP_TYPE_DEFAULT;
   D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,18,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
   GPU(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
-  if(lit){
-   detailSource=tri.detailBC4.resource;
-   D3D12_RESOURCE_DESC detail{};
-   detail.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;detail.Width=detail.Height=1024;
-   detail.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;detail.MipLevels=11;
-   detail.DepthOrArraySize=detail.SampleDesc.Count=1;
-   GPU(d->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&detail,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&detailChain)));
-  }
+  // stationShader (LIT) does not reference t12. Preserve its descriptor slot.
   auto cpu=heap->GetCPUDescriptorHandleForHeapStart();
-  for(auto p:{albedo.resource.Get(),lit?tri.uv.resource.Get():hud.resource.Get(),lights.maps[0].resource.Get(),lights.maps[1].resource.Get(),lights.maps[2].resource.Get(),lights.maps[3].resource.Get(),lit?tri.atlas.resource.Get():hud.resource.Get(),lit?sky.resource.Get():hud.resource.Get(),lit?tri.index.resource.Get():hud.resource.Get(),lit?tri.layerAtlas.resource.Get():hud.resource.Get(),lit?detailChain.Get():hud.resource.Get()}){
+  for(auto p:{albedo.resource.Get(),lit?tri.uv.resource.Get():hud.resource.Get(),lights.maps[0].resource.Get(),lights.maps[1].resource.Get(),lights.maps[2].resource.Get(),lights.maps[3].resource.Get(),lit?tri.atlas.resource.Get():hud.resource.Get(),lit?sky.resource.Get():hud.resource.Get(),lit?tri.index.resource.Get():hud.resource.Get(),lit?tri.layerAtlas.resource.Get():hud.resource.Get(),lit?tri.detailBC4.resource.Get():hud.resource.Get()}){
    d->CreateShaderResourceView(p,nullptr,cpu);cpu.ptr+=d->GetDescriptorHandleIncrementSize(hd.Type);
   }
   if(lit){
@@ -128,17 +121,6 @@ struct Renderer {
   D3D12_RESOURCE_BARRIER fence{};fence.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
   l->ResourceBarrier(1,&fence);
   if(!reuse)l->BuildRaytracingAccelerationStructure(&bottom,0,nullptr);
-  // Independent detail levels can copy while the BLAS builds.
-  if(detailChain){
-   transition(detailChain.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
-   D3D12_TEXTURE_COPY_LOCATION from{},to{};
-   from.pResource=detailSource.Get();to.pResource=detailChain.Get();
-   for(UINT dim=1024;dim;dim>>=1,++to.SubresourceIndex){
-    UINT x=2048-2*dim;D3D12_BOX box{x,0,0,x+dim,dim,1};
-    l->CopyTextureRegion(&to,0,0,0,&from,&box);
-   }
-   transition(detailChain.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  }
   if(!reuse){
   fence.UAV.pResource=blas.Get();
   l->ResourceBarrier(1,&fence);
@@ -159,4 +141,3 @@ struct Renderer {
  }
 };
 }
-

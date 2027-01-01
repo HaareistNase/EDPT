@@ -9,6 +9,7 @@ namespace feed {
 struct Router {
  Runtime& r;
  bool (*servicesFocus)() noexcept=nullptr;
+ bool serviceClear=false;
  enum State { waiting,geometry,lit,overlay,rejected } state=waiting;
  using Tex=ComPtr<ID3D11Texture2D>;
  std::array<Tex,4> surfaces;
@@ -27,7 +28,7 @@ struct Router {
  std::source_location rejection{};
  explicit Router(Runtime& run):r(run){}
  void reset(){
-  r.tri.discardBatch();post={};nativeHud=false;
+  r.tri.discardBatch();post={};nativeHud=false;serviceClear=false;
   if(r.active)r.active=false;
   lateTarget.Reset();r.panels.candidate.Reset();rejection={};surfaces={};depth.Reset();panel=flare=hdr=lighting=false;tail=lateDraws=0;pendingHud=false;state=waiting;
  }
@@ -44,6 +45,7 @@ struct Router {
   return t;
  }
  bool hdr=false,lighting=false,mainPass=false;
+ bool environmentPending=false;
  void closeHud(){
   if(!pendingHud||state!=overlay)return;
   pendingHud=false;
@@ -53,6 +55,7 @@ struct Router {
  void bindings(){
   if(compareNative)return;
   closeHud();
+  const bool wasLighting=lighting;
   lateTarget.Reset();mainPass=hdr=lighting=false;
   if(state==rejected)return;
   ID3D11RenderTargetView* raw[8]{};
@@ -61,6 +64,13 @@ struct Router {
   ComPtr<ID3D11RenderTargetView> views[8];
   unsigned n=0;
   for(unsigned j=0;j<8;j++){views[j].Attach(raw[j]);if(raw[j])n=j+1;}
+  // The two native environment dispatches accumulate into HDR between
+  // releasing the lighting MRTs and binding the single sky target.
+  if(state==lit && wasLighting && !n && r.onFoot && r.full && r.active &&
+     !r.hasHeadlight && (r.lightBits&32) && r.grid.count){
+   r.c->CopyResource(r.headBefore.texture.Get(),surfaces[3].Get());
+   environmentPending=true;
+  }
   if(n==1&&state==overlay&&raw[0]){
    auto t=texture(raw[0]);
    if(t&&t==surfaces[3]&&!z){hdr=true;return;}
@@ -89,9 +99,15 @@ struct Router {
    if(!aux)return reject();
    D3D11_TEXTURE2D_DESC desc;aux->GetDesc(&desc);
    if(desc.Format!=DXGI_FORMAT_R16_TYPELESS&&desc.Format!=DXGI_FORMAT_R16_FLOAT)return reject();
+   environmentPending=false;
    lighting=true;
   }else if(n==1&&state!=waiting&&texture(raw[0])==surfaces[3]){
    if(ds!=depth||state==geometry)return reject();
+   if(state==lit && environmentPending && !r.hasHeadlight){
+    r.c->CopyResource(r.headAfter.texture.Get(),surfaces[3].Get());
+    r.hasEnvironment=true;
+   }
+   if(state==lit)r.shadeCockpit(depth.Get());
    hdr=true;state=overlay;
   }
  }
@@ -164,6 +180,49 @@ struct Router {
   if(i<5)post.levels[i]=target;
   post.last=target;++post.step;
  }
+ // Replay only the engine's atlas-shadowed spotlight batch. The auxiliary
+ // MRT stays unbound so neither its energy nor the stencil is updated twice.
+ template<class Draw> bool atlasSpots(Draw& original){
+  ComPtr<ID3D11PixelShader> ps;
+  r.c->PSGetShader(&ps,nullptr,nullptr);
+  Digest id{};UINT bytes=16;
+  if(!ps||FAILED(ps->GetPrivateData(kEdpeDxbcDigestGuid,&bytes,id.data()))||
+     bytes!=16||id!=digest("1bb03ab152e3ecfd12e58aeec1c9dad3"))return false;
+  ComPtr<ID3D11BlendState> blend;
+  ComPtr<ID3D11DepthStencilState> ds;
+  r.c->OMGetBlendState(&blend,nullptr,nullptr);
+  r.c->OMGetDepthStencilState(&ds,nullptr);
+  if(!blend||!ds)return false;
+  D3D11_BLEND_DESC bs{};blend->GetDesc(&bs);
+  const auto& b=bs.RenderTarget[0];
+  if(!b.BlendEnable||b.SrcBlend!=D3D11_BLEND_ONE||b.DestBlend!=D3D11_BLEND_ONE||
+     b.BlendOp!=D3D11_BLEND_OP_ADD||(b.RenderTargetWriteMask&7)!=7)return false;
+  D3D11_DEPTH_STENCIL_DESC d{};ds->GetDesc(&d);
+  auto keep=[](const D3D11_DEPTH_STENCILOP_DESC& f){
+   return f.StencilFailOp==D3D11_STENCIL_OP_KEEP&&f.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&f.StencilPassOp==D3D11_STENCIL_OP_KEEP;
+  };
+  if((d.DepthEnable&&d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO)||
+     (d.StencilEnable&&d.StencilWriteMask&&(!keep(d.FrontFace)||!keep(d.BackFace))))return false;
+  ID3D11RenderTargetView* saved[2]{};
+  ComPtr<ID3D11DepthStencilView> z;
+  r.c->OMGetRenderTargets(2,saved,&z);
+  ComPtr<ID3D11RenderTargetView> a,aux;a.Attach(saved[0]);aux.Attach(saved[1]);
+  if(!a||!aux||!z||texture(a.Get())!=surfaces[3]||texture(z.Get())!=depth)return false;
+  if(!r.hasCones){
+   const float zero[4]{};
+   r.c->ClearRenderTargetView(r.coneTarget.Get(),zero);
+   r.hasCones=true;
+  }
+  auto bind=[&](ID3D11RenderTargetView** views){
+   r.c->OMSetRenderTargetsAndUnorderedAccessViews(2,views,z.Get(),2,D3D11_KEEP_UNORDERED_ACCESS_VIEWS,nullptr,nullptr);
+  };
+  ID3D11RenderTargetView* isolated[]={r.coneTarget.Get(),nullptr};
+  r.filterPass=true;
+  bind(isolated);
+  try{original();}catch(...){bind(saved);r.filterPass=false;throw;}
+  bind(saved);r.filterPass=false;
+  return true;
+ }
  template<class Draw> void draw(UINT vertices,UINT instances,Draw original,UINT first=0,UINT start=0,INT baseVertex=0){
   if(compareNative){original();return;}
   if(state==overlay&&!hdr&&post.step<11&&instances==1&&
@@ -232,6 +291,10 @@ struct Router {
       return;
      }
     }
+   }
+   if(lighting&&state==lit&&vertices==84&&instances&&r.onFoot&&r.full&&r.active&&
+      (r.lightBits&16)&&r.grid.count&&atlasSpots(original)){
+    original();return; // omit exactly this batch from the DXR grid
    }
    if(lighting)light(vertices,instances,first);
    if(state!=overlay||!hdr){original();return;}
@@ -367,7 +430,10 @@ struct Router {
      ComPtr<ID3D11RenderTargetView> view;
      r.c->OMGetRenderTargets(1,&view,nullptr);
      const float black[4]{};
-     if(view && texture(view.Get())==surfaces[3])r.c->ClearRenderTargetView(view.Get(),black);
+     if(view && texture(view.Get())==surfaces[3]){
+      serviceClear=true;
+      r.c->ClearRenderTargetView(view.Get(),black);
+     }
     }
     phase(3);
    }else if(flare&&kind==Phase::tail){
@@ -408,6 +474,7 @@ struct Router {
   if(!r.grid.capture(r.c.Get(),r.isolated.Get(),instances,first))reject();
  }
  void seal(){
+  environmentPending=false;
   if(state!=geometry||!r.stream.count)return reject();
   if(r.full){
    r.tri.publishLinks(r.c.Get(),r.stream.idSource.Get());

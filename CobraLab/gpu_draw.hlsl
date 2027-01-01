@@ -307,9 +307,22 @@ void main(uint2 p : SV_DispatchThreadID) {
 #endif
     radiance=max(radiance,0);
     // The sky and planet paths above already use original game pixels.
-    [branch] if(activeLayers & 8){
+    // On foot the native environment delta reuses the idle headlight pair.
+    [branch] if((activeLayers & 8) || ((activeLayers & 128) && surface && !normalOnly)){
         float3 lamp=headAfter[p]-headBefore[p];
-        if(all(isfinite(lamp))) radiance+=max(0,lamp);
+        if(all(isfinite(lamp))){
+            lamp=max(0,lamp);
+            [branch] if(activeLayers & 128){
+                // Native R11G11B10 additions round independently. Suppress only
+                // unresolved chroma in small deltas, preserving their luminance.
+                float3 steps=asfloat(asuint(headBefore[p]) & 0x7f800000u)*float3(1./64,1./64,1./32);
+                float y=dot(lamp,float3(.2126,.7152,.0722));
+                float3 error=abs(lamp-y)/max(steps,1e-12);
+                float confidence=smoothstep(.5,2.,max(error.x,max(error.y,error.z)));
+                lamp=lerp(y.xxx,lamp,confidence);
+            }
+            radiance+=lamp;
+        }
     }
     [branch] if(activeLayers & 2){
         float3 shafts=cones[p];

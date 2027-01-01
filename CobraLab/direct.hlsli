@@ -26,7 +26,7 @@ float3 reflectance(Material m,float3 N,float3 V,float3 L,uint flags,float ao,flo
     float3 F=lerp(f0,1,pow(saturate(1-abs(dot(L,H))),5));
     return nl*((flags&128)?1:ao)*(m.diffuse*.318309886+D*G*F*specGain);
 }
-bool occluded(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p){
+bool blocker(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p,out uint kHit){
     RayDesc shadow={origin,nearT,dir,farT};
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES|RAY_FLAG_FORCE_NON_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(world,0,255,shadow);
@@ -43,7 +43,34 @@ bool occluded(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p)
 #endif
         q.CommitNonOpaqueTriangleHit();
     }
-    return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT;
+    kHit=0xffffffff;
+    if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return false;
+    uint id=q.CommittedPrimitiveIndex();
+    if(links[uint2(id%4096,id/4096)].y==0)kHit=id;
+    return true;
+}
+
+bool occluded(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p){
+    uint ignored;
+    return blocker(origin,dir,nearT,farT,self,p,ignored);
+}
+// Secondary shadow samples can reuse a confirmed opaque triangle only
+// after testing their own origin and direction. Ambiguous hits, masks,
+// glass and misses always go through normal traversal.
+bool coversRay(float3 o,float3 dir,float bias,uint k,float limit=1e7){
+    float3 a=vertices[k*3].xyz;
+    float3 e1=vertices[k*3+1].xyz-a,e2=vertices[k*3+2].xyz-a;
+    float3 h=cross(dir,e2),s=o-a,q=cross(s,e1);
+    float det=dot(e1,h);
+    if(!(abs(det)>1e-20))return false;
+    float3 u=float3(dot(s,h),dot(dir,q),dot(e2,q))/det;
+    float scale=max(length(e1),length(e2));
+    float safety=0.00002*(length(o)+length(a)+scale+abs(u.z));
+    float edge=min(min(u.x,u.y),1-u.x-u.y);
+    // Only accept well-conditioned interior hits. At grazing angles
+    // the axial error grows with the inverse projected triangle area.
+    float margin=min(u.z-bias,limit-u.z);
+    return edge*abs(det)>2*scale*safety && margin*abs(det)>scale*scale*safety;
 }
 // Positions are snapped to 1/256 pixel in viewPoint. Allow two
 // subpixel units for snap differences and a relative FP32 error bound.
@@ -52,28 +79,33 @@ float shadowBias(float3 P){
     float scale=max(abs(P.x),max(abs(P.y),abs(P.z)));
     return max(.004,abs(P.z)/(128*lampAt(1).w)+scale*0.000002);
 }
-bool tubeVisible(float3 P,float3 face,float3 d,uint solid,uint2 p){
+bool tubeVisible(float3 P,float3 face,float3 d,float emitterRadius,uint solid,uint2 p,inout uint lastTube){
     float bias=shadowBias(P);
     float3 offset=face*(dot(face,d)<0?-bias:bias);
     float3 path=d-offset;
-    float endT=length(path)-max(.1,bias);
+    float endT=length(path)-max(emitterRadius,bias);
 #ifdef FAST_SHADOW
     [branch] if(endT<=bias)return true;
-    return !occluded(P+offset,safeUnit(path),bias,endT,solid,p);
+    float3 dir=safeUnit(path);
+    [branch] if(lastTube!=0xffffffff)if(coversRay(P+offset,dir,bias,lastTube,endT))return false;
+    return !blocker(P+offset,dir,bias,endT,solid,p,lastTube);
 #else
     return endT<=bias || !occluded(P+offset,safeUnit(path),bias,endT,solid,p);
 #endif
 }
 // A binary visibility with exactly zero projected weight cannot affect the numerator.
 // Keep the denominator and the unweighted checkerboard center sample unchanged.
-float weightedHit(float weight,float3 P,float3 face,float3 d,uint solid,uint2 p){
+float weightedHit(float weight,float3 P,float3 face,float3 d,float emitterRadius,uint solid,uint2 p,inout uint lastTube){
     [branch] if(weight==0)return 0;
-    return tubeVisible(P,face,d,solid,p)?1:0;
+    return tubeVisible(P,face,d,emitterRadius,solid,p,lastTube)?1:0;
 }
 // Finite segment illumination. Diffuse integrates the two endpoint directions.
 // The specular representative point follows the reflected view ray instead.
 float3 tubeLight(Material m,float3 P,float3 face,float3 N,float3 V,uint flags,float ao,
                  float3 center,float3 axis,float4 profile,uint solid,uint2 p){
+    uint lastTube=0xffffffff;
+    // End shadow rays at the emitting surface, even when its mesh enters view.
+    float emitterRadius=(activeLayers&256)?max(.1,profile.x):.1;
     float3 mid=center-P;
     float axis2=max(dot(axis,axis),1e-10);
     float3 nearest=mid-axis*clamp(dot(mid,axis)/axis2,-1.,1.);
@@ -93,7 +125,7 @@ float3 tubeLight(Material m,float3 P,float3 face,float3 N,float3 V,uint flags,fl
         // Split at the angular bisector, sample the three visible directions
         // on the actual segment and weight by projected incidence.
         float visibility=0;
-        if(axis2<=.01*d2)visibility=tubeVisible(P,face,nearest,solid,p)?1:0;
+        if(axis2<=.01*d2)visibility=tubeVisible(P,face,nearest,emitterRadius,solid,p,lastTube)?1:0;
         else{
             float3 M=lerp(A,B,length(A)/max(length(A)+length(B),1e-6));
             float3 left=lerp(A,M,length(A)/max(length(A)+length(M),1e-6));
@@ -101,16 +133,16 @@ float3 tubeLight(Material m,float3 P,float3 face,float3 N,float3 V,uint flags,fl
             float3 weights=max(0,float3(dot(N,safeUnit(left)),dot(N,safeUnit(M)),dot(N,safeUnit(right))));
             [branch] if(activeLayers&16){
                 [branch] if((p.x^p.y)&1){
-                    visibility=tubeVisible(P,face,M,solid,p)?1:0;
+                    visibility=tubeVisible(P,face,M,emitterRadius,solid,p,lastTube)?1:0;
                 }else{
-                    float a=weightedHit(weights.x,P,face,left,solid,p);
-                    float b=weightedHit(weights.z,P,face,right,solid,p);
+                    float a=weightedHit(weights.x,P,face,left,emitterRadius,solid,p,lastTube);
+                    float b=weightedHit(weights.z,P,face,right,emitterRadius,solid,p,lastTube);
                     visibility=(a*weights.x+b*weights.z)/max(1e-6,weights.x+weights.z);
                 }
             }else{
-            float3 hits=float3(weightedHit(weights.x,P,face,left,solid,p),
-                                weightedHit(weights.y,P,face,M,solid,p),
-                                weightedHit(weights.z,P,face,right,solid,p));
+            float3 hits=float3(weightedHit(weights.x,P,face,left,emitterRadius,solid,p,lastTube),
+                                weightedHit(weights.y,P,face,M,emitterRadius,solid,p,lastTube),
+                                weightedHit(weights.z,P,face,right,emitterRadius,solid,p,lastTube));
             visibility=dot(hits,weights)/max(1e-6,weights.x+weights.y+weights.z);
             }
         }
@@ -127,9 +159,9 @@ float3 tubeLight(Material m,float3 P,float3 face,float3 N,float3 V,uint flags,fl
         float3 l=target+radial*saturate(profile.x/max(length(radial),1e-6));
         float3 L=safeUnit(l);
 #ifdef FAST_SHADOW
-        [branch] if(dot(N,L)>0)if(tubeVisible(P,face,target,solid,p)){
+        [branch] if(dot(N,L)>0)if(tubeVisible(P,face,target,emitterRadius,solid,p,lastTube)){
 #else
-        if(dot(N,L)>0 && tubeVisible(P,face,target,solid,p)){
+        if(dot(N,L)>0 && tubeVisible(P,face,target,emitterRadius,solid,p,lastTube)){
 #endif
             float rough=clamp(m.roughness,.05,1);
             float alpha=rough*rough;
@@ -209,8 +241,9 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
         float3 origin=P+offset;
         bool reduced=(activeLayers&16)!=0;
         bool useCenter=!reduced || ((p.x^p.y)&1)==0;
+        uint lastBlock=0xffffffff;
         float center=0;
-        [branch] if(useCenter)center=occluded(origin,L,bias,1e7,solid,p)?0:1;
+        [branch] if(useCenter)center=blocker(origin,L,bias,1e7,solid,p,lastBlock)?0:1;
         float lit=center;
         float3 openAxis=0;
         float radius=min(.55*footprint,bias);
@@ -218,7 +251,11 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
             float3 axis=(reduced?((p.x&1)?W:U):(j<2?U:W))*((j&1)?-1:1);
             float3 side=axis*.0035;
             float3 tangent=axis-face*dot(axis,face);
-            if(!occluded(origin+radius*tangent,safeUnit(L+side),bias,1e7,solid,p)){
+            float3 o=origin+radius*tangent,dir=safeUnit(L+side);
+            [branch] if(lastBlock!=0xffffffff){
+                if(coversRay(o,dir,bias,lastBlock))continue;
+            }
+            if(!blocker(o,dir,bias,1e7,solid,p,lastBlock)){
                 openAxis=axis;
                 lit+=1;
             }
@@ -246,12 +283,14 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     uint2 cellXY=((2*p+1)*uint2(3840,2160))/(64*gridExtent);
     uint tile=2*((z*68+cellXY.y)*120+cellXY.x);
     uint4 portal=records[uint2(0,LIGHT_ROWS-1)];
-    bool useTubes=portal.x!=0 || (portal.y!=0 && P.z>10);
+     // Keep the tube model stable while walking across the 10 m depth boundary.
+    bool useTubes=(activeLayers&256)!=0 || portal.x!=0 || (portal.y!=0 && P.z>10);
     uint4 hiIDs=cellAt(tile+1);
     uint start=hiIDs.w>>16;
     bool scan=start==65535;
     uint total=scan?portal.z:(hiIDs.w&65535);
     uint block=(z*5+(cellXY.y>>4))*8+(cellXY.x>>4);
+    uint lastLocal=0xffffffff;
     uint4 ids=cellAt(tile);
     [loop]for(uint n=0;n<total;n++){
             if(n==8)ids=hiIDs;
@@ -314,17 +353,21 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
 #ifdef FAST_SHADOW
             if(!(flags&32) && dot(N,safeUnit(d))<=0)continue;
 #endif
-            // End at the emitter boundary for points too. The same source
-            // radius already bounds attenuation. Keep blockers in the gap.
+            // Stop at the spot's inner cutoff to exclude its own housing.
+            // The attenuation radius alone can be much smaller than the fixture.
             {
                 // Only structural zeros. A zero F0 does not imply zero Schlick response.
                 [branch] if((!(flags&128) && ao==0) || !any(col.rgb!=0) || exposure==0 || angular==0)continue;
                 float bias=shadowBias(P);
                 float3 origin=P+face*(dot(face,d)<0?-bias:bias);
                 float3 delta=pos.xyz-origin;
-                float endT=length(delta)-max(bias,col.w);
+                float endT=length(delta)-max(bias,spot?max(col.w,profile.x):col.w);
 #ifdef FAST_SHADOW
-                [branch] if(endT>bias)if(occluded(origin,safeUnit(delta),bias,endT,solid,p))continue;
+                [branch] if(endT>bias){
+                    float3 dir=safeUnit(delta);
+                    [branch] if(lastLocal!=0xffffffff)if(coversRay(origin,dir,bias,lastLocal,endT))continue;
+                    if(blocker(origin,dir,bias,endT,solid,p,lastLocal))continue;
+                }
 #else
                 if(endT>bias && occluded(origin,safeUnit(delta),bias,endT,solid,p))continue;
 #endif
@@ -338,7 +381,7 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     return local;
 #else
     float3 bounce=0;
-    [branch] if((activeLayers&32) && P.z>10 && records[uint2(0,LIGHT_ROWS-1)].x!=0)
+    [branch] if((activeLayers&160)==32 && P.z>10 && records[uint2(0,LIGHT_ROWS-1)].x!=0)
     {
         float3 response=m.diffuse;
 #ifdef ENV_SPECULAR

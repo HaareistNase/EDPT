@@ -145,9 +145,13 @@ struct TriangleMaterials {
    s.init(a,d,w,h,f,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
    GPU(a->CreateUnorderedAccessView(s.texture.Get(),nullptr,&u));
   };
-  make(detailBC4,detailPixels,2048,1024,DXGI_FORMAT_R16G16B16A16_FLOAT);
+  make(detailBC4,detailPixels,1,1,DXGI_FORMAT_R16G16B16A16_FLOAT);
   make(layerAtlas,layerPixels,16384,12288,DXGI_FORMAT_R16G16B16A16_UINT);
-  make(atlas,pixels,16384,12288,DXGI_FORMAT_R16G16B16A16_UINT);
+  // LIT needs at most two words per draw. Keep the old logical capacity
+  // checks unchanged so a failed material cannot turn into a different hit.
+  constexpr UINT triangles=4096u*4096u/3u;
+  constexpr UINT rows=(1u+22u*((triangles+10u)/11u)+16383u)/16384u;
+  make(atlas,pixels,16384,rows,DXGI_FORMAT_R16G16B16A16_UINT);
   make(index,links,4096,1366,DXGI_FORMAT_R32G32B32A32_UINT);
   make(uv,coords,4096,4096,DXGI_FORMAT_R32G32B32A32_FLOAT);
   GPU(a->CreateComputeShader(shader->GetBufferPointer(),shader->GetBufferSize(),nullptr,&bake));
@@ -354,7 +358,13 @@ struct TriangleMaterials {
    data[14+4*dest]=tile.w;data[15+4*dest]=tile.h;
   }
   if(11+registers+3*count>16384*12288-cursor)return miss(__LINE__);
-  layerCursor=next;data[8]=reserveMeta(11+registers+3*count);
+  // Active LIT path only. No materialAt() and no t12 detail lookup.
+  // Pairs are 11 texels apart as required by accepts(). Type 13 reads
+  // only z+12, so shift its base down one and leave the first word unused.
+  if((type!=13&&type!=27&&type!=42)||!count||first>=4096u*4096u/3u)
+   throw std::logic_error("unexpected LIT coverage layout");
+  layerCursor=next;reserveMeta(11+registers+3*count);
+  data[8]=1+22*(first/11)+first%11-(type==13?1u:0u);
   for(auto& l:added){
    layers.emplace(l.view.Get(),l);
    auto old=previousLayers.find(l.view.Get());
@@ -362,7 +372,8 @@ struct TriangleMaterials {
     savedTexels+=footprint(l.w,l.h);
    else pending.push_back(l);
   }
-  return (plan||type==25||type==27)?1:type==12||type==15?4:type==13?5:type==20?8:type==21?9:type>=31?10:3;
+  // LIT glass coverage uses only distance and the fade constants.
+  return type==13?11:1;
  }
  ComPtr<ID3D11ShaderResourceView> tint,metal,color,detailMap,mod,volA,volB;
  ComPtr<ID3D11Buffer> gains;

@@ -126,9 +126,10 @@ struct Stream {
   GPU(dev->CreateBuffer(&b,nullptr,&uvStream));
   srv.Format=DXGI_FORMAT_R32G32_FLOAT;
   GPU(dev->CreateShaderResourceView(uvStream.Get(),&srv,&uvSource));
-  b.ByteWidth=capacity*16;
+  // Keep the batching SRV non-null. No LIT coverage job reads vertex IDs.
+  b.ByteWidth=16;
   GPU(dev->CreateBuffer(&b,nullptr,&idStream));
-  srv.Format=DXGI_FORMAT_R32G32B32A32_UINT;srv.Buffer.NumElements=capacity;
+  srv.Format=DXGI_FORMAT_R32G32B32A32_UINT;srv.Buffer.NumElements=1;
   GPU(dev->CreateShaderResourceView(idStream.Get(),&srv,&idSource));
   geometry.init(dev,dx,width,rows,DXGI_FORMAT_R32G32B32A32_FLOAT,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
   GPU(dev->CreateUnorderedAccessView(geometry.texture.Get(),nullptr,&dest));
@@ -167,6 +168,7 @@ struct Stream {
   ComPtr<ID3D11GeometryShader> old;ctx->GSGetShader(&old,nullptr,nullptr);
   ID3D11Buffer* buffers[4]{};ctx->SOGetTargets(4,buffers);
   bool busy=false;for(auto p:buffers)if(p){p->Release();busy=true;}
+  if(uv!=0&&uv!=1&&uv!=11){reason="unexpectedStream";draw();return false;}
   if(!gs||busy||old||topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST||!vertices||vertices%3||!instances||vertices>(capacity-count)/instances){
    reason=!gs?"shader":busy?"streamBusy":old?"existingGS":topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST?"topology":
      !vertices||vertices%3||!instances?"counts":"capacity";
@@ -205,4 +207,3 @@ struct Stream {
  }
 };
 }
-
