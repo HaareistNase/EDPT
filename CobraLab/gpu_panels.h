@@ -17,7 +17,8 @@ struct Panels {
  }
  // Only the identity/readiness check is consumed. There is no late texture reader.
  ComPtr<ID3D11Texture2D> candidate;
- bool lateReady=false,opaqueMenu=false,sideFocus=false,docked=false;
+ bool lateReady=false,opaqueMenu=false,sideFocus=false,shipView=false,docked=false;
+ bool cockpitHud() const { return shipView||sideFocus; }
  void begin(){next=0;effects=false;candidate.Reset();lateReady=false;}
  void captureLate(ID3D11DeviceContext* c,ID3D11Texture2D* target){
   if(!target||candidate.Get()==target)return;

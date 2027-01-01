@@ -233,6 +233,8 @@ struct Runtime {
   c->SwapDeviceContextState(isolated.Get(),&prev);
   c->CSSetConstantBuffers(3,1,viewportCB.GetAddressOf());
   const bool ground=planet.terrainReady&&planet.ready;
+  // Keep the existing terrain bounce path for ships above resolved ground.
+  if(ground&&!onFoot)hasEnvironment=false;
   RecordJob job{*this,UINT(onFoot)<<8|UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|UINT(hasEnvironment)<<7|lightBits};
   // The retired sample is a scheduling hint only. Never reuse from it.
   const bool adaptive=true; // Same exact reuse policy on both sides.

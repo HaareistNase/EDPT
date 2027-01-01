@@ -307,7 +307,7 @@ void main(uint2 p : SV_DispatchThreadID) {
 #endif
     radiance=max(radiance,0);
     // The sky and planet paths above already use original game pixels.
-    // On foot the native environment delta reuses the idle headlight pair.
+    // The native environment delta reuses the idle headlight pair.
     [branch] if((activeLayers & 8) || ((activeLayers & 128) && surface && !normalOnly)){
         float3 lamp=headAfter[p]-headBefore[p];
         if(all(isfinite(lamp))){

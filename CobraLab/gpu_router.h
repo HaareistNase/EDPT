@@ -66,7 +66,8 @@ struct Router {
   for(unsigned j=0;j<8;j++){views[j].Attach(raw[j]);if(raw[j])n=j+1;}
   // The two native environment dispatches accumulate into HDR between
   // releasing the lighting MRTs and binding the single sky target.
-  if(state==lit && wasLighting && !n && r.onFoot && r.full && r.active &&
+  // Sun058: both dispatches also light carrier surfaces in ship views.
+  if(state==lit && wasLighting && !n && (r.onFoot||r.panels.shipView) && r.full && r.active &&
      !r.hasHeadlight && (r.lightBits&32) && r.grid.count){
    r.c->CopyResource(r.headBefore.texture.Get(),surfaces[3].Get());
    environmentPending=true;
@@ -329,12 +330,13 @@ struct Router {
    // These passes attenuate destination RGB. Preserve the original ordering
    // and execute once over the traced surface instead of replaying additively.
    bool alpha=(kind==Phase::alphaBatch||kind==Phase::alphaTrail)&&vertices!=0;
-   // Side views can omit the standard 19296-index panel. Finish DXR before
+   // Front and side views can omit the standard 19296-index panel. Finish DXR before
    // the first cockpit overlay so the game composites its menus exactly once.
-   const bool sideHud=r.panels.sideFocus && !r.planet.pending && vertices &&
+   const bool cockpitHud=r.panels.cockpitHud() && !r.planet.pending && vertices &&
       (kind==Phase::panel || kind==Phase::displayBase || kind==Phase::cabin ||
        (kind==Phase::instruments && vertices==6));
-   if((sideHud||alpha||padLight||digits||(kind==Phase::displayBase&&vertices==9126)||(kind==Phase::panel&&vertices==19296))&&instances==1&&r.panels.effects&&
+   const bool jumpHud=cockpitHud&&r.panels.shipView&&!r.panels.effects;
+   if((cockpitHud||alpha||padLight||digits||(kind==Phase::displayBase&&vertices==9126)||(kind==Phase::panel&&vertices==19296))&&instances==1&&(r.panels.effects||jumpHud)&&
       !r.panels.next&&!flare&&!panel&&r.active&&r.materials&&r.stream.count){
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11DepthStencilView> z;
@@ -353,7 +355,7 @@ struct Router {
           !r.planet.pending;
     }
     if(safe&&texture(target.Get())==surfaces[3]&&texture(z.Get())==depth&&
-       desc.Format==DXGI_FORMAT_R11G11B10_FLOAT&&((sideHud&&b.BlendEnable&&(b.RenderTargetWriteMask&7)==7&&b.BlendOp==D3D11_BLEND_OP_ADD)||
+       desc.Format==DXGI_FORMAT_R11G11B10_FLOAT&&((cockpitHud&&b.BlendEnable&&(b.RenderTargetWriteMask&7)==7&&b.BlendOp==D3D11_BLEND_OP_ADD)||
        (b.BlendEnable&&
        b.SrcBlend==(alpha?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA)&&b.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
        b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight||kind==Phase::alphaTrail)?7:15)))){
@@ -361,6 +363,9 @@ struct Router {
       r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
      if(r.planet.diskDraw&&!r.planet.ready)
       r.planet.finish(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),true);
+     // Hyperspace omits the usual sky pass. Capture before the HUD so
+     // projected instruments are drawn over the finished cockpit.
+     if(jumpHud&&!captureJumpSky()){original();return;}
      r.trace(surfaces[3].Get(),true);
      nativeHud=panel=true;
      original();return;
@@ -501,9 +506,21 @@ struct Router {
  void phase(int j){
   if(j>=0&&!r.panels.snapshot(r.c.Get(),j,surfaces[3].Get()))reject();
  }
+ bool captureJumpSky(){
+   if(!surfaces[3]||!r.panels.skyTarget)return false;
+   D3D11_TEXTURE2D_DESC src{},dst{};
+   surfaces[3]->GetDesc(&src);r.panels.skyTarget->GetDesc(&dst);
+   if(src.Width!=dst.Width||src.Height!=dst.Height||src.Format!=dst.Format||
+      src.SampleDesc.Count!=1||src.MipLevels!=1||src.ArraySize!=1)return false;
+   r.c->CopyResource(r.panels.skyTarget.Get(),surfaces[3].Get());
+   r.panels.effects=true;
+   return true;
+ }
  bool ready(){
   closeHud();
   if(state!=overlay||!r.active||!r.materials||!r.stream.count)return false;
+  if(!flare&&!r.panels.effects&&r.panels.shipView&&r.panels.next==1)
+   if(!captureJumpSky())return false;
   // No flare pass. Preserve effects and any subsequent HDR overlay.
   if(!flare&&r.panels.effects&&r.panels.next<=1){
    if(!r.panels.next){

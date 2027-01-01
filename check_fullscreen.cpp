@@ -52,6 +52,13 @@ int main(int argc,char** argv){
  };
  if(argc==2){
   if(!expect(false,false))return 23;
+  if(!strncmp(argv[1],"ao",2)){
+   const bool wasOn=argv[1][2]=='1';
+   if(cockpitAO!=wasOn)return 39;
+   testAOKey=true;
+   if(!expect(false,false)||!expect(false,false)||cockpitAO==wasOn)return 40;
+   return 0;
+  }
   if(!strcmp(argv[1],"save")){
    if(!aaEnabled||!lightModes.reduced||showStatus||cockpitAO||!lightModes.ambient)return 24;
    settingsKeys=testAOKey=true;
@@ -74,6 +81,21 @@ int main(int argc,char** argv){
  Events::unsupported(route->r.c.Get());
  if(!Events::submit(route->r.c.Get(),3,1,0,[&]{++forwarded;})||forwarded!=1||route->state!=Router::waiting)return 17;
  route->r.filterPass=false;
+ // Jump frame with a panel and no sky pass. An incomplete frame must still fail.
+ {
+  auto& rt=route->r;
+  route->state=Router::overlay;
+  route->surfaces[3]=rt.panels.before;
+  rt.active=rt.materials=true;rt.stream.count=3;
+  rt.panels.begin();rt.panels.shipView=true;
+  if(route->ready())return 37;
+  if(!route->captureJumpSky()||!rt.panels.effects||rt.panels.next)return 41;
+  rt.panels.begin();
+  route->phase(0);
+  if(!route->ready()||!rt.panels.effects||rt.panels.next!=4)return 38;
+  rt.panels.begin();rt.panels.shipView=false;
+  rt.active=rt.materials=false;rt.stream.count=0;route->reset();
+ }
  // One report while held, including when a frame is rejected.
  reportKey=true;
  route->reject();
@@ -104,11 +126,13 @@ int main(int argc,char** argv){
   if(!expect(false,!testNavigationMap)||route->compareNative!=testNavigationMap||choice.manualDX11)return 8;
  }
  // Opening either side panel must keep the DX12 presentation route.
- for(bool side:{true,true,false,true,false}){
+ testCockpit=true;
+ for(bool side:{false,true,true,false,true,false}){
   testSideFocus=side;
-  if(!expect(false,true)||route->compareNative||choice.manualDX11||route->r.panels.sideFocus!=side)return 36;
+  if(!expect(false,true)||route->compareNative||choice.manualDX11||route->r.panels.sideFocus!=side||!route->r.panels.cockpitHud())return 36;
  }
- if(!expect(false,true)||route->r.aa)return 9;
+ testCockpit=false;
+ if(!expect(false,true)||route->r.aa||route->r.panels.cockpitHud())return 9;
  filterKey=true;
  if(!expect(false,true)||!route->r.aa)return 18;
  filterKey=false;

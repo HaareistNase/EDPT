@@ -10,7 +10,8 @@ namespace feed {
 #ifdef PRESENTER_TEST
 static bool testDocked=false;
 static bool dockedActive() noexcept { return testDocked; }
-static bool cockpitActive() noexcept { return false; }
+static bool testCockpit=false;
+static bool cockpitActive() noexcept { return testCockpit; }
 static bool footActive() noexcept { return false; }
 static bool testSideFocus=false;
 static bool sideActive() noexcept { return testSideFocus; }
@@ -69,6 +70,7 @@ thread_local bool showStatus=false,statusHeld=false;
 struct Preferences {
  wchar_t path[MAX_PATH]{};
  unsigned saved=0;
+ ULONGLONG retryAt=0;
  static unsigned current() noexcept {
   return unsigned(aaEnabled)|(unsigned(lightModes.reduced)<<1)|(unsigned(showStatus)<<2)|(unsigned(cockpitAO)<<3)|(unsigned(lightModes.ambient)<<4);
  }
@@ -95,12 +97,14 @@ struct Preferences {
  }
  void saveChanges() noexcept {
   const unsigned now=current();
-  if(now==saved||!path[0])return;
-  saved=now; // Never retry failed writes every frame.
+  if(now==saved||!path[0]||GetTickCount64()<retryAt)return;
   wchar_t values[128]{};
   swprintf_s(values,L"AntiAliasing=%d%cReducedShadows=%d%cStatusBars=%d%cCockpitAO=%d%cAmbientLight=%d%c",
              int(aaEnabled),0,int(lightModes.reduced),0,int(showStatus),0,int(cockpitAO),0,int(lightModes.ambient),0);
-  WritePrivateProfileSectionW(L"Display",values,path);
+  if(WritePrivateProfileSectionW(L"Display",values,path)){
+   saved=now;
+   retryAt=0;
+  }else retryAt=GetTickCount64()+1000;
  }
 };
 thread_local bool busy=false,failedDX12=false;
@@ -176,7 +180,8 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   route.r.lightBits=lightModes.bits();
   route.r.onFoot=!services && footActive();
   route.r.panels.sideFocus=!services&&!route.r.onFoot&&sideActive();
-  route.r.cockpit.enabled=cockpitAO&&!services&&cockpitActive();
+  route.r.panels.shipView=!services&&!route.r.onFoot&&cockpitActive();
+  route.r.cockpit.enabled=cockpitAO&&route.r.panels.shipView;
 
   ComPtr<ID3D11Texture2D> back;
   bool valid=route.state==Router::overlay && route.post.step==11 &&

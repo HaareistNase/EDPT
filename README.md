@@ -1,12 +1,12 @@
-# EDPT v0.581 · Licht und Schatten für Elite Dangerous Odyssey
+# EDPT v0.582 · Licht und Schatten für Elite Dangerous Odyssey
 
 **EDPT ist ein experimenteller Hybridrenderer für Windows x64.** Er nutzt die Szene, die Elite gerade für deine Kamera vorbereitet, und berechnet die Beleuchtung vieler Oberflächen auf der Grafikkarte neu. Dazu kombiniert er die DirectX-11-Ausgabe des Spiels mit DirectX 12 und hardwarebeschleunigtem Raytracing (DXR). Du kannst im laufenden Spiel mit **Strg+F6** zwischen der normalen Darstellung und EDPT wechseln.
 
-## Installation von EDPT v0.581
+## Installation von EDPT v0.582
 
-Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.581/EDPT-0.581-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
+Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.582/EDPT-0.582-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
 
-1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.581/EDPT-0.581-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.581-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
+1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.582/EDPT-0.582-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.582-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
 2. Öffne in Steam die lokalen Dateien von Elite Dangerous und darin `Products\elite-dangerous-odyssey-64`. Bei anderen Bibliotheken oder Launchern suche den Ordner mit **EliteDangerous64.exe**.
 3. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere ausschließlich die neue **dxgi.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
 
@@ -27,7 +27,7 @@ Ob das im Spiel gelingt, hängt davon ab, ob EDPT den Träger, die Leuchte und d
 2. **Geometrie und Material zusammenführen.** EDPT rekonstruiert Dreieckspositionen relativ zur Kamera. Es ordnet den Dreiecken Texturkoordinaten und Materialdaten zu. Dazu gehören Grundfarbe, Rauheit, Reflexionsstärke und unterstützte Auflagen wie aufgemalte Markierungen. Eine große gemeinsame Textur, der Materialatlas, macht diese Daten für die Strahlberechnung zugänglich.
 3. **Treffer suchen.** DirectX 12 baut eine räumliche Suchstruktur aus den erfassten Dreiecken auf. Damit kann die GPU große Teile der Szene bei einer Strahlanfrage überspringen. Für einen Bildpunkt mit einer zu berechnenden Oberfläche verfolgt EDPT einen Strahl von der Kamera in die Szene. An schwierigen Kanten versucht es bei Bedarf weitere, leicht versetzte Richtungen. Aus dem Treffer bestimmt es die Stelle auf der Oberfläche und liest das passende Material.
 4. **Direktes Licht berechnen.** Der Shader wertet Sonnenlicht und unterstützte lokale Lichtquellen aus. Er berücksichtigt Abstand, Ausrichtung, Blickwinkel und Material. Für die Sonne sowie geeignete Spot- und Flächenleuchten prüft er mit Schattenstrahlen, ob Geometrie im Weg liegt. Lange Leuchten können an mehreren Stellen abgetastet werden. Eigenleuchtende Flächen wie Anzeigen behalten einen eigenen Helligkeitsbeitrag.
-5. **Umgebungslicht ergänzen.** EDPT liest räumlich verteilte Lichtproben aus und mischt benachbarte Werte. Dadurch können auch Flächen im Schatten Licht und Farbe aus ihrer Umgebung erhalten. Auf Planeten schätzt EDPT zusätzlich aus sichtbaren Geländestichproben eine mittlere Bodenfarbe und Bodenrichtung. Daraus berechnet es, wie viel Sonnenlicht der Boden auf andere Flächen zurückwerfen könnte. Rauheit und Blickwinkel beeinflussen auch den Glanzanteil.
+5. **Umgebungslicht ergänzen.** Im Schiff übernimmt EDPT jetzt auch das farbige Umgebungslicht des Spiels, etwa auf Carrieraufbauten im Licht eines roten Sterns. Bei erfasstem Gelände bleibt die bisherige Bodenbeleuchtung aktiv. EDPT liest räumlich verteilte Lichtproben aus und mischt benachbarte Werte. Dadurch können auch Flächen im Schatten Licht und Farbe aus ihrer Umgebung erhalten. Auf Planeten schätzt EDPT zusätzlich aus sichtbaren Geländestichproben eine mittlere Bodenfarbe und Bodenrichtung. Daraus berechnet es, wie viel Sonnenlicht der Boden auf andere Flächen zurückwerfen könnte. Rauheit und Blickwinkel beeinflussen auch den Glanzanteil.
 6. **Das Bild zusammensetzen.** EDPT verwendet für Himmel und erkannte Planetenbereiche die entsprechenden Bildschichten von Elite. Es kann Beiträge von Scheinwerfern, Lichtkegeln und Linseneffekten übernehmen. Das neu beleuchtete HDR-Zwischenbild geht über gemeinsam genutzte GPU-Ressourcen an die Ausgabekette des Spiels zurück. Cockpitanzeigen, Menüs und die abschließende Bildverarbeitung bleiben mit Elite verbunden. HDR bezeichnet hier das interne Helligkeitsformat. Ein HDR-Monitor ist dafür nicht erforderlich.
 
 ## Wie weit reicht das Raytracing?
@@ -65,7 +65,7 @@ Bei einzelnen Kamerapositionen oder bei einer unvollständigen Bildfolge kann da
 
 EDPT ist ein unabhängiges experimentelles Projekt. Elite Dangerous Odyssey und die Spieldaten sind separat erforderlich. Das Paket enthält den Renderer, die Dokumentation und die zugehörigen Lizenzhinweise.
 
-## Gespeicherte Schalter in v0.581
+## Gespeicherte Schalter in v0.582
 
 Strg+F5 (Kantenglättung), Strg+F7 (Cockpit-Selbstverschattung), Strg+F8 (reduzierte Schattenabtastung), Strg+F9 (Statusbalken) und Strg+F10 (Umgebungslicht) gelten auch nach dem Neustart. Beim Umschalten schreibt EDPT die fünf Werte in `%LOCALAPPDATA%\EDPT.ini` im Abschnitt `[Display]`. Für die Standardwerte beende das Spiel und lösche diese Datei. Ohne Schreibzugriff bleiben Änderungen nur für die Sitzung erhalten. Ohne gespeicherte Auswahl ist die Cockpit-Selbstverschattung aus und das Umgebungslicht an. EDPT startet weiterhin mit DX11.
 
@@ -81,4 +81,4 @@ Prüfe den Inhalt vor der Weitergabe. Füge bei einem [GitHub-Issue](https://git
 
 ## Quellen und Entwicklung
 
-Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.581/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.581/BUILD.md).
+Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.582/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.582/BUILD.md).

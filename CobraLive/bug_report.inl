@@ -36,6 +36,7 @@ static void bugReport(IDXGISwapChain* chain,const DXGI_SWAP_CHAIN_DESC& sc,Route
  }
  if(r&&!r->compareNative){
   auto& rt=r->r;
+  fprintf(f,"environment=%d headlight=%d\n",rt.hasEnvironment,rt.hasHeadlight);
   auto file=r->rejection.file_name();
   if(auto p=strrchr(file,'\\'))file=p+1;
   if(auto p=strrchr(file,'/'))file=p+1;
@@ -43,6 +44,8 @@ static void bugReport(IDXGISwapChain* chain,const DXGI_SWAP_CHAIN_DESC& sc,Route
    static_cast<unsigned long>(rt.renderer.device->GetDeviceRemovedReason()),unsigned(r->state),r->post.step,file,r->rejection.line(),rt.filtered);
   fprintf(f,"vertices=%u capacity=%u lights=%u tubes=%u materials=%d ground=%d panels=%u\n",
    rt.stream.count,rt.stream.capacity,rt.grid.count,rt.grid.tubes,rt.materials,rt.planet.terrainReady,rt.panels.next);
+  fprintf(f,"shipView=%d sideFocus=%d hudAfterDXR=%d laterHDR=%u\n",rt.panels.shipView,rt.panels.sideFocus,r->nativeHud,unsigned(r->lateDraws));
+  fprintf(f,"active=%d effects=%d flare=%d panel=%d\n",rt.active,rt.panels.effects,r->flare,r->panel);
   if(r->state==Router::rejected&&rt.stream.reason)
    fprintf(f,"lastRejectedDraw=%s requestedVertices=%llu\n",rt.stream.reason,rt.stream.request);
  }
