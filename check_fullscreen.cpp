@@ -103,6 +103,11 @@ int main(int argc,char** argv){
   if(testNavigationMap!=(focus>=6&&focus<=9))return 35;
   if(!expect(false,!testNavigationMap)||route->compareNative!=testNavigationMap||choice.manualDX11)return 8;
  }
+ // Opening either side panel must keep the DX12 presentation route.
+ for(bool side:{true,true,false,true,false}){
+  testSideFocus=side;
+  if(!expect(false,true)||route->compareNative||choice.manualDX11||route->r.panels.sideFocus!=side)return 36;
+ }
  if(!expect(false,true)||route->r.aa)return 9;
  filterKey=true;
  if(!expect(false,true)||!route->r.aa)return 18;

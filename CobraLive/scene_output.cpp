@@ -12,7 +12,8 @@ static bool testDocked=false;
 static bool dockedActive() noexcept { return testDocked; }
 static bool cockpitActive() noexcept { return false; }
 static bool footActive() noexcept { return false; }
-static bool sideActive() noexcept { return false; }
+static bool testSideFocus=false;
+static bool sideActive() noexcept { return testSideFocus; }
 bool testServicesFocus=false;
 static bool testNavigationMap=false;
 static bool navigationMapActive() noexcept { return testNavigationMap; }
@@ -174,6 +175,7 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   const unsigned displayed=route.r.lightBits;
   route.r.lightBits=lightModes.bits();
   route.r.onFoot=!services && footActive();
+  route.r.panels.sideFocus=!services&&!route.r.onFoot&&sideActive();
   route.r.cockpit.enabled=cockpitAO&&!services&&cockpitActive();
 
   ComPtr<ID3D11Texture2D> back;

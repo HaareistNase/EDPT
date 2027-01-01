@@ -329,7 +329,12 @@ struct Router {
    // These passes attenuate destination RGB. Preserve the original ordering
    // and execute once over the traced surface instead of replaying additively.
    bool alpha=(kind==Phase::alphaBatch||kind==Phase::alphaTrail)&&vertices!=0;
-   if((alpha||padLight||digits||(kind==Phase::displayBase&&vertices==9126)||(kind==Phase::panel&&vertices==19296))&&instances==1&&r.panels.effects&&
+   // Side views can omit the standard 19296-index panel. Finish DXR before
+   // the first cockpit overlay so the game composites its menus exactly once.
+   const bool sideHud=r.panels.sideFocus && !r.planet.pending && vertices &&
+      (kind==Phase::panel || kind==Phase::displayBase || kind==Phase::cabin ||
+       (kind==Phase::instruments && vertices==6));
+   if((sideHud||alpha||padLight||digits||(kind==Phase::displayBase&&vertices==9126)||(kind==Phase::panel&&vertices==19296))&&instances==1&&r.panels.effects&&
       !r.panels.next&&!flare&&!panel&&r.active&&r.materials&&r.stream.count){
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11DepthStencilView> z;
@@ -348,9 +353,10 @@ struct Router {
           !r.planet.pending;
     }
     if(safe&&texture(target.Get())==surfaces[3]&&texture(z.Get())==depth&&
-       desc.Format==DXGI_FORMAT_R11G11B10_FLOAT&&b.BlendEnable&&
+       desc.Format==DXGI_FORMAT_R11G11B10_FLOAT&&((sideHud&&b.BlendEnable&&(b.RenderTargetWriteMask&7)==7&&b.BlendOp==D3D11_BLEND_OP_ADD)||
+       (b.BlendEnable&&
        b.SrcBlend==(alpha?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA)&&b.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
-       b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight||kind==Phase::alphaTrail)?7:15)){
+       b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight||kind==Phase::alphaTrail)?7:15)))){
      if(!r.planet.ready && r.planet.batch==PlanetLayer::closed)
       r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
      if(r.planet.diskDraw&&!r.planet.ready)
