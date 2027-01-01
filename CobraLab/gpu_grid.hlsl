@@ -8,6 +8,7 @@ groupshared uint depthMask[LIGHT_LIMIT/32];
 // One thread per probe. Coarser levels retain the original light radii.
 groupshared uint candidates[LIGHT_LIMIT/32];
 groupshared uint density;
+groupshared uint extraCursor;
 void gather(uint block,uint tid){
  uint level=block/PROBE_GROUPS;
  block%=PROBE_GROUPS;
@@ -30,7 +31,8 @@ void gather(uint block,uint tid){
    if(dot(gap,gap)<reach*reach)InterlockedOr(candidates[j/32],1u<<(j%32));
  }
  GroupMemoryBarrierWithGroupSync();
- float3 energy=0;
+ float3 energy=0, moment=0;
+ float secondMoment=0;
  float surroundings=density/4096.;
  // Visit in stable source order, independent of wave scheduling.
  [loop]for(uint word=0;word<(count+31)/32 && density>4096;word++){
@@ -48,11 +50,24 @@ void gather(uint block,uint tid){
    if(shape.w==-2)fraction=.5;
    else if(shape.w!=-1 && any(shape.xyz))fraction=saturate(.5*(1-f16tof32(asuint(shape.w))));
    float kernel=(1-q/9)/(1+q);
-   energy+=max(0,rawLights[2*k+1].xyz)*(fraction*kernel*kernel/(r*r));
+   float3 contribution=max(0,rawLights[2*k+1].xyz)*(fraction*kernel*kernel/(r*r));
+   float weight=dot(contribution,float3(.2126,.7152,.0722));
+   energy+=contribution;
+   moment-=weight*d;
+   secondMoment+=weight*dot(d,d);
   }
  }
  uint addr=36*68*120*2+PROBE_BASE+id;
- tableOut[uint2(addr%1024,addr/1024)]=asuint(float4(energy*(count?rawLights[PROFILE_BASE].x:0),surroundings));
+ // Store the energy centroid relative to this probe and RMS spread.
+ // Every contributing centre is within 3*192 units. Fold the old density
+ // factor into RGB to keep the shared texture footprint unchanged.
+ float invWeight=rcp(max(dot(energy,float3(.2126,.7152,.0722)),1e-20));
+ float3 mean=moment*invWeight;
+ float spread=sqrt(max(0,secondMoment*invWeight-dot(mean,mean)));
+ uint3 qmean=uint3(round(clamp(mean/576,-1,1)*127+127));
+ uint packed=qmean.x|(qmean.y<<8)|(qmean.z<<16)|(uint(round(saturate(spread/576)*255))<<24);
+ float exposure=count?rawLights[PROFILE_BASE].x:0;
+ tableOut[uint2(addr%1024,addr/1024)]=uint4(asuint(energy*(exposure*smoothstep(1,12,surroundings))),packed);
 }
 [numthreads(16,16,1)]
 void cluster(uint3 p:SV_DispatchThreadID,uint tid:SV_GroupIndex,uint3 groupId:SV_GroupID){
@@ -84,14 +99,20 @@ void cluster(uint3 p:SV_DispatchThreadID,uint tid:SV_GroupIndex,uint3 groupId:SV
  }
  GroupMemoryBarrierWithGroupSync();
  uint block=(groupId.z*5+groupId.y)*8+groupId.x;
- if(block==0 && tid==0)tableOut[uint2(0,LIGHT_ROWS-1)]=uint4(interior,approach,0,0);
+ if(tid==0)extraCursor=0;
+ GroupMemoryBarrierWithGroupSync();
+ if(block==0 && tid==0)tableOut[uint2(0,LIGHT_ROWS-1)]=uint4(interior,approach,count,0);
  if(ambientEnabled && interior && block<PROBE_GROUPS*PROBE_LEVELS)gather(block,tid);
  if(p.x>=120||p.y>=68)return;
  float invRay=rcp(dot(ray,ray));
- uint best[8];float scores[8];
- uint tubes[8];float tubeScores[8];
- [unroll]for(int h=0;h<8;h++){tubes[h]=0;tubeScores[h]=0;}
- [unroll]for(int k=0;k<8;k++){scores[k]=0;best[k]=0;}
+ // Inline fourteen IDs. Each group shares an overflow pool. Reserve
+ // a contiguous range after counting candidates and refill only if needed.
+ uint4 loIDs=0,hiIDs=0;
+ uint total=0;
+ uint firstExtra=0;
+ uint4 more=0;
+ [loop] for(uint passIndex=0;passIndex<2;passIndex++){
+ uint n=0;
  [loop] for(uint word=0;word<(count+31)/32;word++){
   uint bits=depthMask[word];
   [loop] while(bits){
@@ -111,45 +132,32 @@ void cluster(uint3 p:SV_DispatchThreadID,uint tid:SV_GroupIndex,uint3 groupId:SV
    float axial=dot(-delta,cone.xyz)+(limit-nearZ)*slope+radius;
    if(axial<outer*sqrt(d))continue;
   }
-  float4 col=rawLights[index*2+1];
-  // Keep the original ranking intact. A tube can pass close to the tile
-  // even when its centre is hundreds of metres away.
-  if((interior || approach) && cone.w==-1){
-   float3 axis=cone.xyz;
-   float3 off=source.xyz-ray*z;
-   float3 closest=off-axis*clamp(dot(off,axis)/max(1e-8,dot(axis,axis)),-1.,1.);
-   float lower=max(0,length(closest)-radius-z*.18921*length(ray));
-   float reach=rawLights[PROFILE_BASE+index].w;
-   if(lower<reach){
-    float rank=max(col.x,max(col.y,col.z))/(dot(closest,closest)+.01);
-    uint id=index;
-    [unroll]for(int h=0;h<8;h++){
-     bool insert=rank>tubeScores[h];
-     uint old=tubes[h];float oldScore=tubeScores[h];
-     tubes[h]=insert?id:old;tubeScores[h]=insert?rank:oldScore;
-     id=insert?old:id;rank=insert?oldScore:rank;
-    }
+  if(passIndex==0){
+   if(n<8)loIDs|=uint4((n>>1)==uint4(0,1,2,3))*index<<((n&1)*16);
+   else if(n<14)hiIDs|=uint4((n>>1)==uint4(4,5,6,7))*index<<((n&1)*16);
+  }else if(n>=14){
+   uint slot=n-14;
+   more|=uint4(((slot&7)>>1)==uint4(0,1,2,3))*index<<((slot&1)*16);
+   if((slot&7)==7||n+1==total){
+    uint addr=EXTRA_BASE+block*EXTRA_BLOCK+firstExtra+(slot>>3);
+    tableOut[uint2(addr%1024,addr/1024)]=more;
+    more=0;
    }
   }
-  float t=1-d/(source.w*source.w);
-  float score=t*t*max(col.r,max(col.g,col.b))/(dot(delta,delta)+col.w*col.w+.01);
-  [unroll]for(int n=0;n<8;n++){
-   bool take=score>scores[n]||(score==scores[n]&&score>0&&index<best[n]);
-   uint other=best[n];float prev=scores[n];
-   best[n]=take?index:other;scores[n]=take?score:prev;
-   index=take?other:index;score=take?prev:score;
-  }
+  ++n;
  }
+ }
+ if(passIndex!=0)break;
+ total=n;
+ if(total<=14)break;
+ uint needed=(total-14+7)/8;
+ InterlockedAdd(extraCursor,needed,firstExtra);
+ if(firstExtra+needed>EXTRA_BLOCK){firstExtra=65535;break;}
  }
  uint a=((p.z*68+p.y)*120+p.x)*2;
- // High halves carry additional tube IDs. Never shade an emitter twice.
- [unroll]for(int h=0;h<8;h++){
-  uint tube=tubes[h];
-  [unroll]for(int k=0;k<8;k++)if((best[k]&65535)==tube)tube=0;
-  best[h]|=tube<<16;
- }
- tableOut[uint2(a%1024,a/1024)]=uint4(best[0],best[1],best[2],best[3]);
- tableOut[uint2(a%1024+1,a/1024)]=uint4(best[4],best[5],best[6],best[7]);
+ hiIDs.w=total|(firstExtra<<16);
+ tableOut[uint2(a%1024,a/1024)]=loIDs;
+ tableOut[uint2(a%1024+1,a/1024)]=hiIDs;
  if(a/2<=count){
   uint spot=36*68*120*2+SHAPE_BASE+a/2;
   tableOut[uint2(spot%1024,spot/1024)]=asuint(rawLights[SHAPE_BASE+a/2]);
@@ -162,6 +170,3 @@ void cluster(uint3 p:SV_DispatchThreadID,uint tid:SV_GroupIndex,uint3 groupId:SV
   tableOut[uint2(b%1024+1,b/1024)]=count?asuint(rawLights[a+1]):0;
  }
 }
-
-
-

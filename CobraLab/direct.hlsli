@@ -37,16 +37,23 @@ bool occluded(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p)
         // Exclude screen-space decals, normal-only passes and the dithered glass.
         if(overlay(r)||(r.y==0xffffffff && r.x!=0 && r.x!=28)||(r.y==0xfffffffe && r.x==13))continue;
 #ifdef FAST_SHADOW
-        [branch] if(r.y==0xfffffffe && r.x==27) if(!accepts(r,k,q.CandidateTriangleBarycentrics(),true,0,p))continue;
+        [branch] if(r.y==0xfffffffe && (r.x==27||r.x==42)) if(!accepts(r,k,q.CandidateTriangleBarycentrics(),true,0,p))continue;
 #else
-        if(r.y==0xfffffffe && r.x==27 && !accepts(r,k,q.CandidateTriangleBarycentrics(),true,0,p))continue;
+        if(r.y==0xfffffffe && (r.x==27||r.x==42) && !accepts(r,k,q.CandidateTriangleBarycentrics(),true,0,p))continue;
 #endif
         q.CommitNonOpaqueTriangleHit();
     }
     return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT;
 }
+// Positions are snapped to 1/256 pixel in viewPoint. Allow two
+// subpixel units for snap differences and a relative FP32 error bound.
+// A full pixel here can otherwise move the origin through a nearby wall.
+float shadowBias(float3 P){
+    float scale=max(abs(P.x),max(abs(P.y),abs(P.z)));
+    return max(.004,abs(P.z)/(128*lampAt(1).w)+scale*0.000002);
+}
 bool tubeVisible(float3 P,float3 face,float3 d,uint solid,uint2 p){
-    float bias=max(.004,abs(P.z)/lampAt(1).w);
+    float bias=shadowBias(P);
     float3 offset=face*(dot(face,d)<0?-bias:bias);
     float3 path=d-offset;
     float endT=length(path)-max(.1,bias);
@@ -134,7 +141,7 @@ float3 tubeLight(Material m,float3 P,float3 face,float3 N,float3 V,uint flags,fl
     }
     return result*(fall*fall);
 }
-float3 sampleField(float3 coord,uint level){
+float3 sampleField(float3 coord,uint level,float3 face){
     uint3 b=(uint3)coord;
     float3 t=frac(coord);
     float3 sum=0;
@@ -142,12 +149,18 @@ float3 sampleField(float3 coord,uint level){
         uint3 offset=uint3(k&1,(k>>1)&1,k>>2);
         uint3 c=b+offset;
         float3 w=lerp(1-t,t,float3(offset));
-        float4 v=lampAt(PROBE_BASE+level*PROBE_COUNT+c.x+32*c.y+768*c.z);
-        sum+=w.x*w.y*w.z*v.xyz*smoothstep(1,12,v.w);
+        uint4 v=cellAt(lampBase+PROBE_BASE+level*PROBE_COUNT+c.x+32*c.y+768*c.z);
+        // Reject light concentrated behind the receiver plane. A broad
+        // distribution straddling it fades continuously across the plane.
+        float3 mean=(float3((v.w>>uint3(0,8,16))&255)-127)*(576./127);
+        float3 toLight=mean+(float3(offset)-t)*(32u<<level);
+        float width=max(5.,(v.w>>24)*(576./255));
+        float front=smoothstep(-width,width,dot(face,toLight));
+        sum+=w.x*w.y*w.z*asfloat(v.xyz)*front;
     }
     return sum;
 }
-float3 indirectField(float3 P){
+float3 indirectField(float3 P,float3 face){
     // Keep the near-plane fade independent of cascade selection. Blend only
     // across side and far edges, never add two full contributions.
     float3 nearCoord=P/32+float3(15.5,11.5,0);
@@ -155,7 +168,7 @@ float3 indirectField(float3 P){
     float weightNear=saturate(min(edge.x,min(edge.y,47-nearCoord.z)));
     float3 result=0;
     if(weightNear>0){
-        float3 nearSample=sampleField(nearCoord,0);
+        float3 nearSample=sampleField(nearCoord,0,face);
         if(weightNear==1)return nearSample*saturate(min(edge.x,min(edge.y,edge.z)));
         result=nearSample*(weightNear*saturate(nearCoord.z));
     }
@@ -165,7 +178,7 @@ float3 indirectField(float3 P){
         float2 side=min(coord.xy,float2(31,23)-coord.xy);
         float weight=saturate(min(min(side.x,side.y),47-coord.z));
         if(weight>0){
-            result+=remaining*weight*sampleField(coord,level);
+            result+=remaining*weight*sampleField(coord,level,face);
             if(weight==1)break;
             remaining*=1-weight;
         }
@@ -187,7 +200,7 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
         // One projected pixel in view-space units, with a 4 mm near-field floor.
         float footprint=abs(P.z)/lampAt(1).w;
         const float minimumBias=.004;
-        float bias=max(minimumBias,footprint);
+        float bias=shadowBias(P);
         float3 offset=face*(dot(face,sun.xyz)<0?-bias:bias);
         float3 L=sun.xyz;
         float3 U=safeUnit(cross(L,abs(L.y)<.9?float3(0,1,0):float3(1,0,0)));
@@ -200,7 +213,7 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
         [branch] if(useCenter)center=occluded(origin,L,bias,1e7,solid,p)?0:1;
         float lit=center;
         float3 openAxis=0;
-        float radius=.55*abs(P.z)/lampAt(1).w;
+        float radius=min(.55*footprint,bias);
         [loop] for(int j=0;j<(reduced?2:4);j++){
             float3 axis=(reduced?((p.x&1)?W:U):(j<2?U:W))*((j&1)?-1:1);
             float3 side=axis*.0035;
@@ -232,20 +245,36 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     uint2 gridExtent;base.GetDimensions(gridExtent.x,gridExtent.y);
     uint2 cellXY=((2*p+1)*uint2(3840,2160))/(64*gridExtent);
     uint tile=2*((z*68+cellXY.y)*120+cellXY.x);
-    uint2 portal=records[uint2(0,LIGHT_ROWS-1)].xy;
+    uint4 portal=records[uint2(0,LIGHT_ROWS-1)];
     bool useTubes=portal.x!=0 || (portal.y!=0 && P.z>10);
-    [loop]for(uint group=0;group<(useTubes?4u:2u);++group){
-        uint4 ids=cellAt(tile+(group&1));
-        ids=group<2?(ids&65535):(ids>>16);
-        [loop]for(uint j=0;j<4;j++){
-            uint i=ids[j];if(!i)continue;
+    uint4 hiIDs=cellAt(tile+1);
+    uint start=hiIDs.w>>16;
+    bool scan=start==65535;
+    uint total=scan?portal.z:(hiIDs.w&65535);
+    uint block=(z*5+(cellXY.y>>4))*8+(cellXY.x>>4);
+    uint4 ids=cellAt(tile);
+    [loop]for(uint n=0;n<total;n++){
+            if(n==8)ids=hiIDs;
+            [branch] if(!scan && n>=14 && ((n-14)&7)==0)
+                ids=cellAt(EXTRA_BASE+block*EXTRA_BLOCK+start+((n-14)>>3));
+            uint i=scan?n+1:ids.x&65535u;
+            ids=(ids>>16)|(ids.yzwx<<16);
             float4 pos=lampAt(2*i);
+            float3 gap=pos.xyz-P;
+            if(dot(gap,gap)>=pos.w*pos.w)continue;
             float4 shape=lampAt(SHAPE_BASE+i);
             float4 profile=lampAt(PROFILE_BASE+i);
             bool area=shape.w==-1 || shape.w==-2;
             bool spot=!area&&any(shape.xyz);
             float exposure=profile.x,specGain=profile.y;
             float angular=1;
+            // The receiving triangle is skipped during traversal. Reject
+            // emitters wholly behind a one-sided surface before offsetting.
+            if(!(flags&32)){
+                float reach=area?abs(dot(face,shape.xyz)):0;
+                if(shape.w==-2)reach+=abs(dot(face,profile.xyz));
+                if(dot(face,pos.xyz-P)+reach<=0)continue;
+            }
             if(shape.w==-1){
                 if(useTubes){
                     float3 tubeColor=lampAt(2*i+1).rgb;
@@ -285,11 +314,12 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
 #ifdef FAST_SHADOW
             if(!(flags&32) && dot(N,safeUnit(d))<=0)continue;
 #endif
-            // Keep the original point-light response. Trace to spot and area emitters.
-            if(area || spot){
+            // End at the emitter boundary for points too. The same source
+            // radius already bounds attenuation. Keep blockers in the gap.
+            {
                 // Only structural zeros. A zero F0 does not imply zero Schlick response.
                 [branch] if((!(flags&128) && ao==0) || !any(col.rgb!=0) || exposure==0 || angular==0)continue;
-                float bias=max(.004,abs(P.z)/lampAt(1).w);
+                float bias=shadowBias(P);
                 float3 origin=P+face*(dot(face,d)<0?-bias:bias);
                 float3 delta=pos.xyz-origin;
                 float endT=length(delta)-max(bias,col.w);
@@ -301,7 +331,6 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
             }
             float fall=1-u*u;
             local+=col.rgb*(angular*exposure*fall*fall/d2)*reflectance(m,N,V,safeUnit(d),flags,ao,specGain);
-        }
     }
 #ifdef SUN_ONLY
     return direct;
@@ -316,14 +345,8 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
         float3 f0=((flags&64)&&!(flags&128))?m.f0.xxx:m.f0;
         response+=envResponse(f0,m.roughness,abs(dot(N,V)));
 #endif
-        bounce=indirectField(P)*smoothstep(10,20,P.z)*response*ao*(.25/3.14159265);
+        bounce=indirectField(P,face)*smoothstep(10,20,P.z)*response*ao*(.25/3.14159265);
     }
     return direct+local+emission[p]+bounce;
 #endif
 }
-
-
-
-
-
-

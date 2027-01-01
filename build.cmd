@@ -9,6 +9,7 @@ fxc /nologo /T vs_5_0 /E fullscreen /Fh feed_generated\aaVS.h /Vn edgeVS aa.hlsl
 fxc /nologo /T ps_5_0 /E smoothEdges /Fh feed_generated\aaPS.h /Vn edgePS aa.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E extractPlanet /Fh feed_generated\planet.h /Vn planetShader planet.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E groundLight /Fh feed_generated\ground.h /Vn groundShader terrain.hlsl || exit /b 1
+fxc /nologo /T cs_5_0 /E retain /Fh feed_generated\retain.h /Vn retainShader terrain.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E terrain /Fh feed_generated\terrain.h /Vn terrainShader terrain.hlsl || exit /b 1
 dxc -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\station.h -Vn stationShader || exit /b 1
 fxc /nologo /D CHECK_XYZ=1 /T cs_5_0 /E convert /Fh feed_generated\same.h /Vn sameShader gpu_feed.hlsl || exit /b 1

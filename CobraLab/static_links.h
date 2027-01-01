@@ -23,9 +23,21 @@ struct StaticLinks {
  template<class Emit> void publish(Emit emit){
   size_t i=0;
   for(const auto& r:current){
-   while(i<previous.size()&&previous[i].first<r.first)++i;
-   if(i<previous.size()&&previous[i]==r){reused+=r.count;continue;}
-   emit(r);++dispatches;
+   // Sorted, disjoint runs. Only trim previous constant words of the
+   // same type at the edges. Always overwrite gaps and unknown interiors.
+   while(i<previous.size()&&previous[i].first+previous[i].count<=r.first)++i;
+   UINT lo=r.first,hi=r.first+r.count;
+   if(i<previous.size()&&previous[i].first<=lo&&previous[i].type==r.type){
+    UINT end=previous[i].first+previous[i].count;
+    if(end>=hi){reused+=r.count;continue;}
+    lo=end;
+   }
+   while(i+1<previous.size()&&previous[i+1].first<hi)++i;
+   if(i<previous.size()&&previous[i].first>lo&&previous[i].first<hi&&
+      previous[i].type==r.type&&previous[i].first+previous[i].count>=hi)
+    hi=previous[i].first;
+   reused+=r.count-(hi-lo);
+   emit(Run{lo,hi-lo,r.type});++dispatches;
   }
   committed=true;
  }

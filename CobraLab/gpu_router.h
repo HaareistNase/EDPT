@@ -177,7 +177,7 @@ struct Router {
     original();return;
    }
    ComPtr<ID3D11VertexShader> vs;r.c->VSGetShader(&vs,nullptr,nullptr);
-  r.tri.lastPS={};
+  r.tri.lastPS={};r.tri.terrainSurface=false;
    UINT uv=r.full && vertices && vertices%3==0 && instances && vertices<=(r.stream.capacity-r.stream.count)/instances ?
       r.tri.capture(r.c.Get(),r.isolated.Get(),r.stream.count/3,vertices/3*instances,vs.Get()):0;
   // RenderDoc pixel histories 18864:4073, 33411:3671, 40621:3432.
@@ -187,14 +187,27 @@ struct Router {
      (r.tri.lastPS==digest("7931ab1a213233091bb0bded33ab4b50")||
       r.tri.lastPS==digest("f80dfe30442fc47605997a2609d23a4b")||
       r.tri.lastPS==digest("3f8788248a2a09f9d6d09a5d116cd20f"));
-   r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),terrain);
+   r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),terrain||r.tri.terrainSurface,r.isolated.Get());
    auto gs=variant(uv,vs.Get());
 
    bool captured=r.stream.observe(r.c.Get(),gs.Get(),vertices,instances,original,uv);
    if(!captured)reject();
    else if(r.full&&(!uv||r.tri.data[7]==256)){
     const UINT n=vertices/3*instances;
-    r.tri.ranges.add(r.stream.count/3-n,n,uv?r.tri.data[0]:~0u);
+    UINT kind=uv?r.tri.data[0]:~0u;
+    if(!uv){
+     // An unbound material says nothing about opacity. Only depth writers
+     // may stand in for a solid or block a light. Null state writes depth.
+     ComPtr<ID3D11DepthStencilState> ds;
+     r.c->OMGetDepthStencilState(&ds,nullptr);
+     if(ds){
+      D3D11_DEPTH_STENCIL_DESC stateDesc{};
+      ds->GetDesc(&stateDesc);
+      if(!stateDesc.DepthEnable||stateDesc.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ZERO)
+       kind=43; // nonblocking, colour already composited in the MRTs
+     }
+    }
+    r.tri.ranges.add(r.stream.count/3-n,n,kind);
    }else if(uv){
     if(!r.tri.defer())r.tri.finish(r.c.Get(),r.stream.idSource.Get());
    }
@@ -224,7 +237,7 @@ struct Router {
    if(state!=overlay||!hdr){original();return;}
    auto kind=boundPhase(r.c.Get());
    if(kind==Phase::terrainEnd&&vertices==3168&&instances==1&&r.panels.effects&&!flare&&!r.panels.next)
-    r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
+    r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
    // 129543 EIDs 21207/14: station digits. 110837 EID 3868 precedes
    // the animated graph at 3879. Keep the live DSV and all subsequent draws.
    bool digits=kind==Phase::signage&&vertices==36;
@@ -265,8 +278,8 @@ struct Router {
        desc.Format==DXGI_FORMAT_R11G11B10_FLOAT&&b.BlendEnable&&
        b.SrcBlend==(alpha?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA)&&b.DestBlend==D3D11_BLEND_INV_SRC_ALPHA&&
        b.BlendOp==D3D11_BLEND_OP_ADD&&b.RenderTargetWriteMask==((digits||padLight||kind==Phase::alphaTrail)?7:15)){
-     if(alpha && !r.planet.ready && r.planet.batch==PlanetLayer::closed)
-      r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
+     if(!r.planet.ready && r.planet.batch==PlanetLayer::closed)
+      r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
      if(r.planet.diskDraw&&!r.planet.ready)
       r.planet.finish(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),depth.Get(),true);
      r.trace(surfaces[3].Get(),true);
@@ -399,7 +412,7 @@ struct Router {
   if(r.full){
    r.tri.publishLinks(r.c.Get(),r.stream.idSource.Get());
   }
-  r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),false);
+  r.planet.trackTerrain(r.c.Get(),surfaces[0].Get(),false,r.isolated.Get());
   r.inputs(surfaces[1].Get(),{surfaces[0],surfaces[2],surfaces[3]});state=lit;
  }
  void phase(int j){

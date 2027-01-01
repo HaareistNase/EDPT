@@ -1,5 +1,6 @@
 #pragma once
 #include "gpu_feed.h"
+#include "decal_decoder.h"
 #include "bake_constants.h"
 #include "gpu_phase.h"
 #include <map>
@@ -11,8 +12,30 @@
 #include <tuple>
 namespace feed {
 #include "variants.inl"
+// Immutable index, built in reverse to preserve first-match priority.
+// A bucket narrows the search only. Both full digests still have to match.
+struct LayoutIndex {
+ static constexpr UINT n=UINT(std::size(layouts));
+ static_assert(n<256);
+ BYTE head[256]{},next[n]{};
+ static constexpr BYTE bucket(const Digest& v,const Digest& p){return v[0]^p[1];}
+ LayoutIndex(){
+  for(UINT j=n;j;--j){
+   auto& l=layouts[j-1];auto& start=head[bucket(l.vs,l.ps)];
+   next[j-1]=start;start=BYTE(j);
+  }
+ }
+ UINT find(const Digest& v,const Digest& p)const{
+  for(UINT j=head[bucket(v,p)];j;j=next[j-1]){
+   const auto& l=layouts[j-1];
+   if(l.vs==v&&l.ps==p)return j-1;
+  }
+  return n;
+ }
+};
+inline const LayoutIndex materialLookup{};
 // One material index per primitive. Reuse only tiles whose sources, versions
-// and locations match the previous committed frame. Only registered shader pairs are accepted.
+// and locations match the previous committed frame. Known shaders retain priority over structural decoding.
 struct TriangleMaterials {
  Shared layerAtlas,atlas,index,uv;
  ComPtr<ID3D11UnorderedAccessView> layerPixels,pixels,links,coords;
@@ -141,6 +164,7 @@ struct TriangleMaterials {
    a->CreateComputeShader(groupedShader,sizeof(groupedShader),nullptr,&grouped);
 
  }
+ decal::Cache decoder;
  Digest lastVS{},lastPS{};
  UINT rejectAt=0;
  struct Loss {UINT triangles=0;Digest vs{},ps{};UINT largest=0;};
@@ -152,7 +176,7 @@ struct TriangleMaterials {
   if(triangles>x.largest){x.largest=triangles;x.vs=lastVS;x.ps=lastPS;}
  }
  UINT capture(ID3D11DeviceContext4* c,ID3DDeviceContextState* isolated,UINT first,UINT count,ID3D11VertexShader* vs){
-  building=nullptr;lastVS={};lastPS={};rejectAt=0;
+  terrainSurface=false;building=nullptr;lastVS={};lastPS={};rejectAt=0;
   ComPtr<ID3D11PixelShader> ps;
   c->PSGetShader(&ps,nullptr,nullptr);
   if(!ps&&vs){
@@ -163,9 +187,37 @@ struct TriangleMaterials {
   Digest& v=lastVS;Digest& p=lastPS;UINT n=16,m=16;
   if(!vs||!ps||FAILED(ps->GetPrivateData(kEdpeDxbcDigestGuid,&n,p.data()))||
      FAILED(vs->GetPrivateData(kEdpeDxbcDigestGuid,&m,v.data())))return miss(__LINE__);
-  UINT type=0;
-  while(type<std::size(layouts)&&(layouts[type].vs!=v||layouts[type].ps!=p))++type;
-  if(type==std::size(layouts))return miss(__LINE__);
+  UINT type=materialLookup.find(v,p);
+  if(type==std::size(layouts)){
+   auto plan=decoder.lookup(v,p,[&]{
+    if(p==layouts[20].ps&&decal::textStream(decal::read(vs,kEdpeVertexBytecodeGuid)))return decal::Plan{20};
+    auto pixel=decal::read(ps.Get(),kEdpePixelBytecodeGuid);
+    if(pixel.empty())return decal::Plan{};
+    if(decal::groundSurface(pixel))return decal::Plan{decal::groundKind};
+    return decal::decode(decal::read(vs,kEdpeVertexBytecodeGuid),pixel);
+   });
+   if(plan.kind==decal::groundKind){terrainSurface=true;return 0;}
+   if(plan.kind==20)type=20;
+   else {
+   if(!plan.kind||!decal::stateOK(c,plan.kind))return miss(__LINE__);
+   if(plan.kind==40||plan.kind==41){
+    data={43,0,0,0,first,count,0,256};return 11;
+   }
+   metal.Reset();color.Reset();detailMap.Reset();tint.Reset();mod.Reset();volA.Reset();volB.Reset();gains.Reset();
+   offset=size=0;
+   c->PSGetConstantBuffers1(2,1,&gains,&offset,&size);
+   if(!gains)return miss(__LINE__);
+   return captureLayers(c,plan.kind,first,count,&plan);
+   }
+  }
+  // Primary colour is already blended in the MRTs. Only coverage tests
+  // need atlas coordinates. Preserve glass, masked geometry and prepasses.
+  if(type!=13&&type!=27&&type!=42){
+   bool overlay=type==7||type==14||type==20||type==21||(type>=30&&type<=41);
+   UINT kind=overlay?43u:(type==6||type==28||type==29)?type:~0u;
+   data={kind,0,0,0,first,count,0,256};
+   return 11;
+  }
   auto& layout=layouts[type];
   volA.Reset();volB.Reset();mod.Reset();detailMap.Reset();tint.Reset();metal.Reset();color.Reset();gains.Reset();offset=size=0;
   if(type==6||type==28||type==29){data={type,0,0,0,first,count,0,0x100};return 1;}
@@ -255,23 +307,26 @@ struct TriangleMaterials {
   return type==14?6:type==17?7:layout.palette?2:1;
  }
  // b1 includes a per-draw table of independent map origins and dimensions.
+ bool terrainSurface=false;
  std::array<UINT,56> data{};
  struct Layer {UINT start,w,h,lastMip;bool array;ComPtr<ID3D11ShaderResourceView> view;TextureWrites::Stamp stamp{};};
  std::map<ID3D11ShaderResourceView*,Layer> layers,previousLayers;
  std::vector<Layer> pending,added;
- UINT captureLayers(ID3D11DeviceContext4* c,UINT type,UINT first,UINT count){
-  const UINT used=type==10?7:type==11?0x6e0:type==12?0x3fc:type==13?6:type==15?0x1fe:type==18?15:type==20?6:type==21?3:type==27?0xd:type==25?0x68:type==30?0xdf:17;
-  if(type>=31){
+ UINT captureLayers(ID3D11DeviceContext4* c,UINT type,UINT first,UINT count,const decal::Plan* plan=nullptr){
+  const UINT used=type==42?13:type==40?3:type==41?15:type==10?7:type==11?0x6e0:type==12?0x3fc:type==13?6:type==15?0x1fe:type==18?15:type==20?6:type==21?3:type==27?0xd:type==25?0x68:type==30?0xdf:17;
+  if(!plan&&type>=31){
    c->PSGetShaderResources(1,1,&volA);c->PSGetShaderResources(3,1,&volB);
    if(!volA||!volB)return miss(__LINE__);
   }
-  UINT registers=type==10?8:type==11?22:(type==12||type==15)?58:type==13?5:type==30?15:type>=31?20:type==20||type==21?0:8;
-  if(size<(type>=31?12:registers))return miss(__LINE__);
+  UINT registers=type==27?4:type==42?3:type==40?9:type==41?5:type==10?8:type==11?22:(type==12||type==15)?58:type==13?5:type==30?15:type>=31?20:type==20||type==21?0:8;
+  if(size<(!plan&&type>=31?12:registers))return miss(__LINE__);
   pending.clear();added.clear();
   UINT next=layerCursor;
   data={type,registers,0,0,first,count,0,512};
   for(UINT j=0;j<11;j++)if(used&(1u<<j)){
-   ComPtr<ID3D11ShaderResourceView> view;c->PSGetShaderResources(j,1,&view);
+   ComPtr<ID3D11ShaderResourceView> view;c->PSGetShaderResources(plan?plan->slot[j]:j,1,&view);
+   if(plan&&view){D3D11_SHADER_RESOURCE_VIEW_DESC desc{};view->GetDesc(&desc);
+    if(!decal::textureOK(type,j,desc))return miss(__LINE__);}
    if(!view&&((type==12&&j>=5&&j<=8)||(type==15&&j>=4&&j<=7)))continue;
    if(!view)return miss(__LINE__);
    Layer tile{};
@@ -307,7 +362,7 @@ struct TriangleMaterials {
     savedTexels+=footprint(l.w,l.h);
    else pending.push_back(l);
   }
-  return (type==25||type==27)?1:type==12||type==15?4:type==13?5:type==20?8:type==21?9:type>=31?10:3;
+  return (plan||type==25||type==27)?1:type==12||type==15?4:type==13?5:type==20?8:type==21?9:type>=31?10:3;
  }
  ComPtr<ID3D11ShaderResourceView> tint,metal,color,detailMap,mod,volA,volB;
  ComPtr<ID3D11Buffer> gains;
@@ -520,7 +575,3 @@ struct TriangleMaterials {
  }
 };
 }
-
-
-
-

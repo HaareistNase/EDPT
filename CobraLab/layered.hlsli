@@ -1,7 +1,7 @@
 float medianRGB(float3 s){return min(max(s.r,s.g),max(min(s.r,s.g),s.b));}
-#define CB(i) f16tof32(packedAt(link.z+11+i))
+#define CB(i) f16tof32(packedAt(link.z+11+(i)))
 uint mipLimit(uint4 d){return (d.x>>14)|((d.y>>14)<<2);}
-#define READ(j,coord,scale,outVar) {uint4 descriptor=packedAt(link.z+j); if(any(descriptor.zw==0))return false; float4 va=a,vb=b,vc=c;va.xy=coord[0]*scale;vb.xy=coord[1]*scale;vc.xy=coord[2]*scale;float dummy0,dummy1;if(!sampleLayer(va,vb,vc,bary,descriptor.zw,(descriptor.xy&16383)+uint2(0,16384),outVar,dummy0,dummy1,true,link.x>=31&&j==0,mipLimit(descriptor)))return false;}
+#define READ(j,coord,scale,outVar) {uint4 descriptor=packedAt(link.z+j); if(any(descriptor.zw==0))return false; float4 va=a,vb=b,vc=c;va.xy=coord[0]*scale;vb.xy=coord[1]*scale;vc.xy=coord[2]*scale;float dummy0,dummy1;if(!sampleLayer(va,vb,vc,bary,descriptor.zw,(descriptor.xy&16383)+uint2(0,16384),outVar,dummy0,dummy1,true,link.x>=31&&link.x<40&&j==0,mipLimit(descriptor)))return false;}
 bool layered(uint4 link,float4 a,float4 b,float4 c,float2 bary,out Material m){
  m=(Material)0;m.opacity=1;
  float2 uv[3]={a.xy,b.xy,c.xy},second[3],third[3];
@@ -13,6 +13,28 @@ bool layered(uint4 link,float4 a,float4 b,float4 c,float2 bary,out Material m){
  float3 bary3=float3(1-bary.x-bary.y,bary);
  float4 vertex=0;
  [unroll]for(uint k=0;k<3;k++)vertex+=f16tof32(packedAt(link.w+k))*bary3[k];
+ // UV-only, depth-tested alpha decals. Semantic slots are resolved per shader.
+ if(link.x==40){
+  READ(0,uv,1,mask)
+  READ(1,uv,1,paint)
+  m.diffuse=paint.rgb*(1-mask.r)*CB(8).x;
+  m.f0=lerp(.04,paint.rgb,mask.r)*CB(8).y;
+  m.roughness=max(.001,paint.a*CB(8).z);
+  m.opacity=mask.g;
+  return true;
+ }
+ if(link.x==41){
+  READ(0,uv,CB(3).yz,control)
+  READ(1,uv,1,mask)
+  READ(2,uv,CB(4).xy,grain)
+  READ(3,uv,1,paint)
+  float3 pigment=saturate(lerp(paint.rgb,paint.rgb*CB(0).w,grain.r));
+  m.diffuse=pigment*(1-mask.r);
+  m.f0=lerp(.04,pigment,mask.r);
+  m.roughness=max(.001,saturate(paint.a*CB(2).z+grain.r*CB(4).z));
+  m.opacity=saturate(lerp(1,control.r,CB(3).w)*mask.g);
+  return true;
+ }
  if(link.x==13){
   READ(1,uv,1,mask)
   READ(2,uv,1,paint)
@@ -36,12 +58,13 @@ bool layered(uint4 link,float4 a,float4 b,float4 c,float2 bary,out Material m){
   m.opacity=saturate(mask.r*vertex.a);
   return true;
  }
- if(link.x==27){
+ if(link.x==27||link.x==42){
+  float4 gain=CB(link.x==42?1:2);
   READ(2,uv,1,mask)
   READ(3,uv,1,paint)
-  m.diffuse=paint.rgb*(1-mask.r)*CB(2).x;
-  m.f0=lerp(.04,paint.rgb,mask.r)*CB(2).y;
-  m.roughness=max(.001,paint.a*CB(2).z);
+  m.diffuse=paint.rgb*(1-mask.r)*gain.x;
+  m.f0=lerp(.04,paint.rgb,mask.r)*gain.y;
+  m.roughness=max(.001,paint.a*gain.z);
   return true;
  }
  if(link.x==25){

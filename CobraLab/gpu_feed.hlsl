@@ -156,7 +156,7 @@ void bake(uint3 p:SV_DispatchThreadID,uint3 group:SV_GroupID,uint lane:SV_GroupI
    float4 cb=readCB(cbSlot,i);
    if((rect.x==12||rect.x==15)&&i==35)cb.w=asuint(cb.w)!=0?1:0;
    if(rect.x==11&&i==21)cb.y=asuint(cb.y)!=0?1:0;
-   if(rect.x>=31&&i>=12){
+   if(rect.x>=31&&rect.x<40&&i>=12){
     // First z slice per decal PS, from the four sample_l coordinates.
     static const uint firstZ[7]={0,4,20,12,8,16,24};
     uint3 xyz=uint3(0,0,firstZ[rect.x-31]+i%4);
@@ -305,5 +305,3 @@ void bake(uint3 p:SV_DispatchThreadID,uint3 group:SV_GroupID,uint lane:SV_GroupI
  atlas[cell(dst)]=encodedTile;
 #endif
 }
-
-

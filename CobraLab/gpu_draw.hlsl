@@ -18,7 +18,7 @@ RWTexture2D<float4> image : register(u0);
 
 bool overlay(uint4 r){
     if(r.y==0xffffffff)return false;
-    if(r.y==0xfffffffe)return r.x==20||r.x==21||r.x>=30;
+    if(r.y==0xfffffffe)return r.x==20||r.x==21||(r.x>=30&&r.x<=41);
     return (r.x&0x80000000)!=0;
 }
 
@@ -26,7 +26,8 @@ bool overlay(uint4 r){
 bool accepts(uint4 record,uint primitive,float2 bary,bool front,float distanceToEye,uint2 p){
     if(record.y==0xffffffff)return false;
     if(record.y!=0xfffffffe)return front;
-    if(record.x==27){
+    if(record.x==27||record.x==42){
+        if(record.x==42&&!front)return false;
         uint4 d=packedAt(record.z);
         float4 mask;float ignored,alpha;
         if(!sampleLayer(vertexUV(3*primitive),vertexUV(3*primitive+1),vertexUV(3*primitive+2),
@@ -50,6 +51,23 @@ bool accepts(uint4 record,uint primitive,float2 bary,bool front,float distanceTo
 #endif
 #include "transfer.hlsli"
 
+#if defined(LIT) && defined(ENV_SPECULAR)
+float3 terrainTap(float2 pixel,uint2 size){
+    if(any(pixel<0)||any(pixel>=float2(size)))return 0;
+    float4 sampleHDR=planetHDR[uint2(pixel)];
+    return sampleHDR.rgb*sampleHDR.a;
+}
+float3 reflectedTerrain(float3 R,float rough,float focal,uint2 size){
+    if(R.z<=0)return 0;
+    float2 uv=.5*float2(size)+float2(R.x,-R.y)*(focal/R.z);
+    // Five samples across the reflection lobe. Uncovered taps stay black.
+    float radius=focal*rough*rough/R.z;
+    float2 a=float2(radius,0),b=a.yx;
+    return .4*terrainTap(uv,size)+.15*(terrainTap(uv+a,size)+terrainTap(uv-a,size)
+          +terrainTap(uv+b,size)+terrainTap(uv-b,size));
+}
+#endif
+
 [numthreads(8,8,1)]
 void main(uint2 p : SV_DispatchThreadID) {
     uint2 extent;image.GetDimensions(extent.x,extent.y);
@@ -63,7 +81,8 @@ void main(uint2 p : SV_DispatchThreadID) {
     [branch] if(activeLayers & 4)originalPlanet=planetHDR[p];
     [branch] if(!surface || originalPlanet.a>0){
         float3 rgb=originalPlanet.rgb;
-        if(originalPlanet.a==0){
+        // The terrain snapshot already includes sky scattering and light shafts.
+        if(originalPlanet.a==0 && !(activeLayers & 64)){
             rgb=max(sky[p],0);
             [branch] if(activeLayers & 2){
                 float3 shafts=cones[p];
@@ -86,6 +105,7 @@ void main(uint2 p : SV_DispatchThreadID) {
     float2 xy=(samplePos-float2(extent)*.5)*float2(1,-1);
     RayDesc ray={float3(0,0,0),0.025,float3(xy/focal,1),1e7};
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES|RAY_FLAG_FORCE_NON_OPAQUE> hit;
+    uint depthPrimitive=0xffffffff;
     uint normalPrimitive=0xffffffff;
 #ifndef LIT
     bool surface=any(base[p]) || any(normals[p]) || any(specular[p]);
@@ -108,7 +128,9 @@ void main(uint2 p : SV_DispatchThreadID) {
             // Null PS prepass has depth writes but no material. Keep it
             // separate so equal-depth colour draws can still pass GreaterEqual.
             if(record.y==0xffffffff && record.x==0){
-                depthOnly=min(depthOnly,hit.CandidateTriangleRayT());
+                if(hit.CandidateTriangleRayT()<depthOnly){
+                    depthOnly=hit.CandidateTriangleRayT();depthPrimitive=candidate;
+                }
                 continue;
             }
             if(accepts(record,candidate,hit.CandidateTriangleBarycentrics(),hit.CandidateTriangleFrontFace(),hit.CandidateTriangleRayT()*length(ray.Direction),p)){
@@ -117,7 +139,13 @@ void main(uint2 p : SV_DispatchThreadID) {
             }else if(!i && record.x==6 && record.y==0xffffffff)normalPrimitive=candidate;
         }
         visible=hit.CommittedStatus()==COMMITTED_TRIANGLE_HIT;
+#ifdef LIT
+        // An overlay alone supplies no receiver position. A real depth
+        // prepass, however, can locate a surface without a colour link.
+        if(visible||depthOnly<=ray.TMax){edgeHit=i!=0;break;}
+#else
         if(visible||nearestOverlay<=ray.TMax){edgeHit=i!=0;break;}
+#endif
         if(!surface||!(any(base[p])||any(specular[p])||normals[p].x>0))break;
     }
     if(!surface && depthOnly<=ray.TMax){
@@ -157,6 +185,23 @@ void main(uint2 p : SV_DispatchThreadID) {
     Material mat=(Material)0;
     bool bound=false;
     uint layers=0,cursor=0;
+#ifdef LIT
+    if(!visible && depthOnly<=ray.TMax && surface && !normalOnly){
+        hitSolid=depthPrimitive;
+        ray.TMax=depthOnly;
+        visible=true;
+    }
+    // A material buffer is indexed by the camera pixel. Its final blend
+    // remains valid even when no decal triangle survived the ray traversal.
+    // Keep the ray hit for position, geometric normal and shadow queries.
+    if(visible && surface){
+        mat.diffuse=base[p].rgb;
+        mat.f0=specular[p].rgb;
+        mat.roughness=max(.001,normals[p].x);
+        mat.opacity=1;
+        bound=true;
+    }
+#else
     // Primitive ranges are appended in draw order. Revisit only pixels with
     // overlays, selecting the next submitted triangle including equal depths.
     for(;;){
@@ -207,13 +252,36 @@ void main(uint2 p : SV_DispatchThreadID) {
         if(!hasOverlay)break;
     }
     if(bound&&surface)color=mat.diffuse;
+#endif
 #ifdef ENABLE_DIRECT
     float vis=1;
     float3 radiance=surface?emission[p]:sky[p];
     if(visible && bound && surface)
         radiance=illuminate(mat,p,ray,hitSolid,vis);
 #ifdef LIT
-    // Single ground bounce. No replacement for missing hits or materials.
+    // Visible radiance fills the near field as the far ground term fades out.
+    [branch] if((activeLayers&96)==96 && visible && bound && surface && ray.TMax<20){
+        float4 flux=planetHDR[uint2(2,extent.y)];
+        float2 center=planetHDR[uint2(3,extent.y)].xy;
+        float3 L=safeUnit(float3(center,focal/extent.y));
+        float3 N=shadingNormal(p,L);
+        float cosine=saturate(dot(N,L));
+        // Projected solid angle per screen area evaluated at the radiance centroid.
+        float omega=extent.x*float(extent.y)*L.z*L.z*L.z/(focal*focal);
+        float weight=(1-smoothstep(10,20,ray.TMax))*saturate(specular[p].w);
+        radiance+=flux.rgb*saturate(mat.diffuse)*(weight*cosine*omega*.318309886);
+#ifdef ENV_SPECULAR
+        float3 V=-safeUnit(ray.Direction);
+        float3 R=reflect(-V,N);
+        float nv=dot(N,V);
+        [branch] if(nv>0 && weight>0 && R.z>0){
+            uint flags=uint(round(255*base[p].w));
+            float3 f0=((flags&64)&&!(flags&128))?mat.f0.xxx:mat.f0;
+            radiance+=weight*envResponse(f0,mat.roughness,nv)*
+                      reflectedTerrain(R,saturate(mat.roughness),focal,extent);
+        }
+#endif
+    }
     [branch] if((activeLayers&96)==96 && visible && bound && surface && ray.TMax>10){
         float4 soil=planetHDR[uint2(0,extent.y)];
         float3 up=safeUnit(planetHDR[uint2(1,extent.y)].xyz);
@@ -264,6 +332,3 @@ void main(uint2 p : SV_DispatchThreadID) {
     image[p]=float4(encodeSRGB(color),1);
 #endif
 }
-
-
-
