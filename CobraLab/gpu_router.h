@@ -180,14 +180,23 @@ struct Router {
   if(i<5)post.levels[i]=target;
   post.last=target;++post.step;
  }
- // Replay only the engine's atlas-shadowed spotlight batch. The auxiliary
+ // Replay atlas spots and the native local spotlight pass measured at the hangar windows. The auxiliary
  // MRT stays unbound so neither its energy nor the stencil is updated twice.
- template<class Draw> bool atlasSpots(Draw& original){
+ template<class Draw> bool nativeSpots(Draw& original,UINT instances){
   ComPtr<ID3D11PixelShader> ps;
   r.c->PSGetShader(&ps,nullptr,nullptr);
   Digest id{};UINT bytes=16;
   if(!ps||FAILED(ps->GetPrivateData(kEdpeDxbcDigestGuid,&bytes,id.data()))||
-     bytes!=16||id!=digest("1bb03ab152e3ecfd12e58aeec1c9dad3"))return false;
+     bytes!=16)return false;
+  const bool local=id==digest("81152878c53d1bd6687a5ce8cb5a5db5");
+  if(!local&&id!=digest("1bb03ab152e3ecfd12e58aeec1c9dad3"))return false;
+  if(local){
+   ComPtr<ID3D11VertexShader> vs;
+   r.c->VSGetShader(&vs,nullptr,nullptr);
+   Digest v{};bytes=16;
+   if(!vs||FAILED(vs->GetPrivateData(kEdpeDxbcDigestGuid,&bytes,v.data()))||
+      bytes!=16||v!=digest("876da9265bf85c875435444fb7b5dd0c"))return false;
+  }
   ComPtr<ID3D11BlendState> blend;
   ComPtr<ID3D11DepthStencilState> ds;
   r.c->OMGetBlendState(&blend,nullptr,nullptr);
@@ -221,6 +230,7 @@ struct Router {
   bind(isolated);
   try{original();}catch(...){bind(saved);r.filterPass=false;throw;}
   bind(saved);r.filterPass=false;
+  if(local)r.grid.spots+=instances; // Preserve the portal detector without duplicating light.
   return true;
  }
  template<class Draw> void draw(UINT vertices,UINT instances,Draw original,UINT first=0,UINT start=0,INT baseVertex=0){
@@ -293,7 +303,7 @@ struct Router {
     }
    }
    if(lighting&&state==lit&&vertices==84&&instances&&r.onFoot&&r.full&&r.active&&
-      (r.lightBits&16)&&r.grid.count&&atlasSpots(original)){
+      (r.lightBits&16)&&r.grid.count&&nativeSpots(original,instances)){
     original();return; // omit exactly this batch from the DXR grid
    }
    if(lighting)light(vertices,instances,first);
