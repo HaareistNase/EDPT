@@ -97,9 +97,10 @@ int main(int argc,char** argv){
  if(!expect(false,true)||!route->compareNative||!expect(false,false))return 30;
  testServicesFocus=testDocked=false;
  if(!expect(false,true)||route->compareNative||choice.manualDX11)return 31;
- // Services -> galaxy -> system -> orrery -> services. No key required.
- for(int focus:{5,6,7,8,5}){
+ // Services -> galaxy -> system -> orrery -> services, then cockpit -> FSS -> cockpit. No key required.
+ for(int focus:{5,6,7,8,5,0,9,9,0}){
   testNavigationMap=mapFocus(focus);
+  if(testNavigationMap!=(focus>=6&&focus<=9))return 35;
   if(!expect(false,!testNavigationMap)||route->compareNative!=testNavigationMap||choice.manualDX11)return 8;
  }
  if(!expect(false,true)||route->r.aa)return 9;
