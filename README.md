@@ -1,12 +1,12 @@
-# EDPT v0.571 · Licht und Schatten für Elite Dangerous Odyssey
+# EDPT v0.58 · Licht und Schatten für Elite Dangerous Odyssey
 
 **EDPT ist ein experimenteller Hybridrenderer für Windows x64.** Er nutzt die Szene, die Elite gerade für deine Kamera vorbereitet, und berechnet die Beleuchtung vieler Oberflächen auf der Grafikkarte neu. Dazu kombiniert er die DirectX-11-Ausgabe des Spiels mit DirectX 12 und hardwarebeschleunigtem Raytracing (DXR). Du kannst im laufenden Spiel mit **Strg+F6** zwischen der normalen Darstellung und EDPT wechseln.
 
-## Installation von EDPT v0.571
+## Installation von EDPT v0.58
 
-Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.571/EDPT-0.571-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
+Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.58/EDPT-0.58-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
 
-1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.571/EDPT-0.571-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.571-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
+1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.58/EDPT-0.58-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.58-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
 2. Öffne in Steam die lokalen Dateien von Elite Dangerous und darin `Products\elite-dangerous-odyssey-64`. Bei anderen Bibliotheken oder Launchern suche den Ordner mit **EliteDangerous64.exe**.
 3. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere ausschließlich die neue **dxgi.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
 
@@ -55,13 +55,17 @@ EDPT verwendet unveränderte Materialdaten erneut, wenn Texturansicht, Inhalt un
 
 **60 FPS in UHD sind ein Entwicklungsziel.** Die tatsächliche Bildrate hängt von Szene und Hardware ab. EDPT aktiviert weder DLSS noch Ray Reconstruction oder Frame Generation. Die Labortests mit einer GeForce RTX 5090 decken bestimmte aufgezeichnete Szenen ab. Die praktische Spielleistung auf deinem System kann davon abweichen.
 
+## Geometriekapazität
+
+Beim Start der DX12-Sitzung prüft EDPT das lokale Grafikspeicherbudget. Bei mindestens 16 GiB Budget und mindestens 10 GiB verbleibendem Spielraum erhöht EDPT die Kapazität von 16.777.216 auf 33.554.432 Vertices. Andernfalls bleibt die bisherige Grenze bestehen. Der Bericht mit Strg+F11 zeigt die gewählte Grenze unter `capacity`.
+
 ## Bekannte Einschränkungen und Hilfe
 
 Bei einzelnen Kamerapositionen oder bei einer unvollständigen Bildfolge kann das Bild stehen bleiben. EDPT hält dann die Ausgabe zurück. **Drücke Strg+F6 im aktiven Spielfenster**, um manuell zur normalen Darstellung zurückzukehren. Falls der Start von EDPT fehlgeschlagen ist, kannst du nach dem Zurückschalten einen neuen Versuch starten. Bei Problemen bereits vor dem Hauptmenü hilft der Rückbau in der Installationsanleitung.
 
 EDPT ist ein unabhängiges experimentelles Projekt. Elite Dangerous Odyssey und die Spieldaten sind separat erforderlich. Das Paket enthält den Renderer, die Dokumentation und die zugehörigen Lizenzhinweise.
 
-## Gespeicherte Schalter in v0.571
+## Gespeicherte Schalter in v0.58
 
 Strg+F5 (Kantenglättung), Strg+F7 (Cockpit-Selbstverschattung), Strg+F8 (reduzierte Schattenabtastung), Strg+F9 (Statusbalken) und Strg+F10 (Umgebungslicht) gelten auch nach dem Neustart. Beim Umschalten schreibt EDPT die fünf Werte in `%LOCALAPPDATA%\EDPT.ini` im Abschnitt `[Display]`. Für die Standardwerte beende das Spiel und lösche diese Datei. Ohne Schreibzugriff bleiben Änderungen nur für die Sitzung erhalten. Ohne gespeicherte Auswahl ist die Cockpit-Selbstverschattung aus und das Umgebungslicht an. EDPT startet weiterhin mit DX11.
 
@@ -77,4 +81,4 @@ Prüfe den Inhalt vor der Weitergabe. Füge bei einem [GitHub-Issue](https://git
 
 ## Quellen und Entwicklung
 
-Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.571/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.571/BUILD.md).
+Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.58/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.58/BUILD.md).

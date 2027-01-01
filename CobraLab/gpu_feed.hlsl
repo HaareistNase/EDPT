@@ -1,7 +1,8 @@
 cbuffer ViewportSize : register(b3) { float2 viewportPixels; };
 // One bit per 64-triangle group, not a visibility mask. Only complete
 // groups whose material never samples vertexUV can omit the UV write.
-cbuffer StaticUV:register(b4){ uint4 skipUV[683]; }
+#include "geometry_limits.h"
+cbuffer StaticUV:register(b4){ uint4 skipUV[EDPT_MASK_VECTORS]; }
 Buffer<float2> uvIn:register(t12);
 RWTexture2D<float4> uvOut:register(u3);
 Buffer<float4> positions:register(t0);
@@ -28,7 +29,7 @@ void convert(uint2 p:SV_DispatchThreadID){
  uint capacity;positions.GetDimensions(capacity);
  if(i+2>=capacity)return;
  uint g=p.y*64+p.x/64;
- [branch]if(!(skipUV[min(g/128,682u)][(g>>5)&3]&(1u<<(g&31)))){
+ [branch]if(!(skipUV[min(g/128,uint(EDPT_MASK_VECTORS-1))][(g>>5)&3]&(1u<<(g&31)))){
   [unroll]for(uint j=i;j<i+3;j++)uvOut[uint2(j%4096,j/4096)]=float4(uvIn[j],positions[j].xy*(viewportPixels*float2(.5,-.5))/positions[j].w);
  }
  float3 a=viewPoint(i),b=viewPoint(i+1),c=viewPoint(i+2);

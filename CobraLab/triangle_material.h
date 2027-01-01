@@ -140,7 +140,8 @@ struct TriangleMaterials {
   });
   std::erase_if(previousLayers,[](const auto& pair){return !pair.second.stamp;});
   building=nullptr;ranges.begin();savedTexels=0;missing={};sourceBC4.Reset();sourceColor.Reset();layerCursor=0;layers.clear();tiles.clear();cursor=0;}
- void init(ID3D11Device* a,ID3D12Device* d,ID3DBlob* shader){
+ UINT triangleCapacity=0;
+ void init(ID3D11Device* a,ID3D12Device* d,ID3DBlob* shader,UINT vertexRows=4096){
   auto make=[&](Shared& s,auto& u,UINT w,UINT h,DXGI_FORMAT f){
    s.init(a,d,w,h,f,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE);
    GPU(a->CreateUnorderedAccessView(s.texture.Get(),nullptr,&u));
@@ -149,11 +150,12 @@ struct TriangleMaterials {
   make(layerAtlas,layerPixels,16384,12288,DXGI_FORMAT_R16G16B16A16_UINT);
   // LIT needs at most two words per draw. Keep the old logical capacity
   // checks unchanged so a failed material cannot turn into a different hit.
-  constexpr UINT triangles=4096u*4096u/3u;
-  constexpr UINT rows=(1u+22u*((triangles+10u)/11u)+16383u)/16384u;
+  triangleCapacity=4096u*vertexRows/3u;
+  const UINT triangles=triangleCapacity;
+  const UINT rows=(1u+22u*((triangles+10u)/11u)+16383u)/16384u;
   make(atlas,pixels,16384,rows,DXGI_FORMAT_R16G16B16A16_UINT);
-  make(index,links,4096,1366,DXGI_FORMAT_R32G32B32A32_UINT);
-  make(uv,coords,4096,4096,DXGI_FORMAT_R32G32B32A32_FLOAT);
+  make(index,links,4096,(vertexRows+2)/3,DXGI_FORMAT_R32G32B32A32_UINT);
+  make(uv,coords,4096,vertexRows,DXGI_FORMAT_R32G32B32A32_FLOAT);
   GPU(a->CreateComputeShader(shader->GetBufferPointer(),shader->GetBufferSize(),nullptr,&bake));
   standard=bake;
   D3D11_FEATURE_DATA_FORMAT_SUPPORT2 fmt{DXGI_FORMAT_R16G16B16A16_UINT};
@@ -361,7 +363,7 @@ struct TriangleMaterials {
   // Active LIT path only. No materialAt() and no t12 detail lookup.
   // Pairs are 11 texels apart as required by accepts(). Type 13 reads
   // only z+12, so shift its base down one and leave the first word unused.
-  if((type!=13&&type!=27&&type!=42)||!count||first>=4096u*4096u/3u)
+  if((type!=13&&type!=27&&type!=42)||!count||first>=triangleCapacity)
    throw std::logic_error("unexpected LIT coverage layout");
   layerCursor=next;reserveMeta(11+registers+3*count);
   data[8]=1+22*(first/11)+first%11-(type==13?1u:0u);

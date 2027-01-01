@@ -1,3 +1,4 @@
+#include "geometry_limits.h"
 #include "light_layout.h"
 #pragma once
 #include <d3d11_4.h>
@@ -63,12 +64,12 @@ struct Stream {
  Shared geometry;
  const char* reason=nullptr;UINT64 request=0;
  UINT capacity=0,count=0;
- // 4096 x 4096 vertices, 3 vertices per triangle, 64 triangles per bit.
- using UVMask=std::array<UINT,683*4>;
+ // 4096 x EDPT_MAX_ROWS vertices, 3 vertices per triangle, 64 triangles per bit.
+ using UVMask=std::array<UINT,EDPT_MASK_VECTORS*4>;
  ComPtr<ID3D11Buffer> uvMask;
  static UVMask makeMask(const StaticLinks* ranges,UINT vertices){
   UVMask words{};
-  if(!ranges||!ranges->committed||vertices>4096*4096)return words;
+  if(!ranges||!ranges->committed||vertices>width*EDPT_MAX_ROWS)return words;
   // Static links have y=0 or ~0. Neither accepts() nor the material
   // shader reads their UVs. Recompute from this frame, including changes
   // in the position, order or lengths of the contiguous runs.
@@ -112,7 +113,7 @@ struct Stream {
   ctx->Unmap(staging.Get(),0);return same;
  }
  void init(ID3D11Device* dev,ID3D12Device* dx,UINT rows,ID3DBlob* cs){
-  if(!rows||rows>16384)throw std::invalid_argument("stream size");
+  if(!rows||rows>EDPT_MAX_ROWS)throw std::invalid_argument("stream size");
   initComparison(dev,rows);
   D3D11_BUFFER_DESC maskDesc{sizeof(UVMask),D3D11_USAGE_DEFAULT,D3D11_BIND_CONSTANT_BUFFER};
   GPU(dev->CreateBuffer(&maskDesc,nullptr,&uvMask));

@@ -70,7 +70,17 @@ struct Runtime {
   float extent[4]={float(frameWidth),float(frameHeight)};
   D3D11_SUBRESOURCE_DATA viewportData{extent};
   GPU(a->CreateBuffer(&viewportDesc,&viewportData,&viewportCB));
-  sync.init(a,d);stream.init(a,d,full?4096:4,convert);
+  // Reserve extra landing-site geometry only on adapters with ample local budget.
+  UINT vertexRows=full?4096:4;
+  if(full){
+   ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIAdapter3> budget;
+   DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+   if(SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&dx)))&&SUCCEEDED(dx->GetAdapter(&adapter))&&
+      SUCCEEDED(adapter.As(&budget))&&SUCCEEDED(budget->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info))&&
+      info.Budget>=16ull*1024*1024*1024 && info.Budget>=info.CurrentUsage+10ull*1024*1024*1024)
+    vertexRows=EDPT_MAX_ROWS;
+  }
+  sync.init(a,d);stream.init(a,d,vertexRows,convert);
   albedo.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
   hud.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
   if(full)sky.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET);
@@ -87,7 +97,7 @@ struct Runtime {
   if(full)panels.init(a,preFlare,glare,sky,isolate);
   if(full)planet.init(a,d,panels.planetScratch.Get());
   if(full){
-   tri.init(a,d,isolate);
+   tri.init(a,d,isolate,vertexRows);
    GPU(a->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,&tri.bakeState));
   }
   D3D12_FEATURE_DATA_FORMAT_SUPPORT support{DXGI_FORMAT_R11G11B10_FLOAT};
