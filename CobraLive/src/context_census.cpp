@@ -22,6 +22,10 @@ bool footActive() noexcept {
     using Poller=edpe::cobra_camera::MapFocusPoller;
     return Poller::isStatusValid() && Poller::isOnFootActive();
 }
+bool srvActive() noexcept {
+    using Poller=edpe::cobra_camera::MapFocusPoller;
+    return Poller::isStatusValid() && Poller::isInSrvActive();
+}
 bool cockpitActive() noexcept {
     using Poller=edpe::cobra_camera::MapFocusPoller;
     return Poller::isStatusValid() && Poller::isInShipOrFighterActive() && !Poller::isOnFootActive();

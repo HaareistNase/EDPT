@@ -12,6 +12,7 @@ namespace feed {
 static bool testDocked=false;
 static bool dockedActive() noexcept { return testDocked; }
 static bool testCockpit=false;
+static bool srvActive() noexcept { return false; }
 static bool cockpitActive() noexcept { return testCockpit; }
 static bool footActive() noexcept { return false; }
 static bool testSideFocus=false;
@@ -22,6 +23,7 @@ static bool navigationMapActive() noexcept { return testNavigationMap; }
 static bool stationServicesActive() noexcept { return testServicesFocus; }
 #else
 bool dockedActive() noexcept;
+bool srvActive() noexcept;
 bool cockpitActive() noexcept;
 bool footActive() noexcept;
 bool sideActive() noexcept;
@@ -182,9 +184,10 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   route.r.aoTimes.poll(route.r.c.Get(),route.r.cockpit.mode,route.r.onFoot);
   route.r.onFoot=!services && footActive();
   route.r.panels.sideFocus=!services&&!route.r.onFoot&&sideActive();
-  route.r.panels.shipView=!services&&!route.r.onFoot&&cockpitActive();
+  const bool ship=!services&&!route.r.onFoot&&cockpitActive();
+  route.r.panels.shipView=ship||(!services&&!route.r.onFoot&&srvActive());
   route.r.cockpit.mode=cockpitAO;
-  route.r.cockpit.enabled=!services&&(cockpitAO==2||(cockpitAO==1&&route.r.panels.shipView));
+  route.r.cockpit.enabled=!services&&(cockpitAO==2||(cockpitAO==1&&ship));
 
 
   ComPtr<ID3D11Texture2D> back;

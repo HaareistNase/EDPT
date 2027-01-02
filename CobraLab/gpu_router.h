@@ -28,6 +28,7 @@ struct Router {
  std::source_location rejection{};
  explicit Router(Runtime& run):r(run){}
  void reset(){
+  environmentPending=scatterTarget=scatterPending=false;scatterCount=0;
   r.tri.discardBatch();post={};nativeHud=false;serviceClear=false;
   if(r.active)r.active=false;
   lateTarget.Reset();r.panels.candidate.Reset();rejection={};surfaces={};depth.Reset();panel=flare=hdr=lighting=false;tail=lateDraws=0;pendingHud=false;state=waiting;
@@ -45,7 +46,8 @@ struct Router {
   return t;
  }
  bool hdr=false,lighting=false,mainPass=false;
- bool environmentPending=false;
+ bool environmentPending=false,scatterTarget=false,scatterPending=false;
+ UINT scatterCount=0;
  void closeHud(){
   if(!pendingHud||state!=overlay)return;
   pendingHud=false;
@@ -56,7 +58,7 @@ struct Router {
   if(compareNative)return;
   closeHud();
   const bool wasLighting=lighting;
-  lateTarget.Reset();mainPass=hdr=lighting=false;
+  lateTarget.Reset();scatterTarget=mainPass=hdr=lighting=false;
   if(state==rejected)return;
   ID3D11RenderTargetView* raw[8]{};
   ComPtr<ID3D11DepthStencilView> z;
@@ -68,8 +70,8 @@ struct Router {
   // releasing the lighting MRTs and binding the single sky target.
   // Sun058: both dispatches also light carrier surfaces in ship views.
   if(state==lit && wasLighting && !n && (r.onFoot||r.panels.shipView) && r.full && r.active &&
-     !r.hasHeadlight && (r.lightBits&32) && r.grid.count){
-   r.c->CopyResource(r.headBefore.texture.Get(),surfaces[3].Get());
+     (r.lightBits&32) && r.grid.count){
+   r.c->CopyResource(r.envBefore.texture.Get(),surfaces[3].Get());
    environmentPending=true;
   }
   if(n==1&&state==overlay&&raw[0]){
@@ -81,6 +83,10 @@ struct Router {
   auto ds=texture(z.Get());if(!ds)return;
   D3D11_DEPTH_STENCIL_VIEW_DESC zv;z->GetDesc(&zv);
   if(zv.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT)return;
+  if(n==2&&state==overlay&&r.full&&(r.onFoot||r.panels.shipView)&&ds==depth&&texture(raw[0])==surfaces[3]&&raw[1]){
+   scatterTarget=true;
+   return;
+  }
   if(n==4){
    constexpr DXGI_FORMAT fmt[]={DXGI_FORMAT_R10G10B10A2_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R11G11B10_FLOAT};
    std::array<Tex,4> current;
@@ -104,8 +110,9 @@ struct Router {
    lighting=true;
   }else if(n==1&&state!=waiting&&texture(raw[0])==surfaces[3]){
    if(ds!=depth||state==geometry)return reject();
-   if(state==lit && environmentPending && !r.hasHeadlight){
-    r.c->CopyResource(r.headAfter.texture.Get(),surfaces[3].Get());
+   if(state==lit && environmentPending){
+    environmentPending=false;
+    r.c->CopyResource(r.envAfter.texture.Get(),surfaces[3].Get());
     r.hasEnvironment=true;
    }
    if(state==lit)r.shadeCockpit(depth.Get());
@@ -308,8 +315,29 @@ struct Router {
     original();return; // omit exactly this batch from the DXR grid
    }
    if(lighting)light(vertices,instances,first);
+   // Native scattering writes HDR + auxiliary after the first sky snapshot.
+   // Defer the snapshot across repeated layers, stopping before HUD/effects.
+   if(scatterTarget&&r.panels.effects&&!flare&&!r.panels.next&&instances&&vertices&&
+      boundPhase(r.c.Get())==Phase::scatterMrt){
+    original();scatterPending=true;++scatterCount;return;
+   }
    if(state!=overlay||!hdr){original();return;}
    auto kind=boundPhase(r.c.Get());
+   if(scatterPending&&kind!=Phase::scatterResolve){
+    scatterPending=false;
+    if(!flare&&!r.panels.next&&r.panels.effects){
+     if(!r.planet.ready)
+      r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
+     if(!r.planet.terrainReady)r.c->CopyResource(r.panels.skyTarget.Get(),surfaces[3].Get());
+     // Atmos062 EID 12325. Leave visor, cockpit and subsequent HDR
+     // composites in the game's original order over the traced scene.
+     if(!panel&&r.active&&r.materials&&r.stream.count&&!r.hasFlare){
+      r.trace(surfaces[3].Get(),true);
+      nativeHud=panel=true;
+      original();return;
+     }
+    }
+   }
    if(kind==Phase::terrainEnd&&vertices==3168&&instances==1&&r.panels.effects&&!flare&&!r.panels.next)
     r.planet.finishTerrain(r.c.Get(),r.isolated.Get(),surfaces[3].Get(),r.lights.maps[0].texture.Get(),r.albedo.texture.Get());
    // 129543 EIDs 21207/14: station digits. 110837 EID 3868 precedes

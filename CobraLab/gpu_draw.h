@@ -43,7 +43,7 @@ struct Renderer {
   GPU(device->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&b,state,nullptr,IID_PPV_ARGS(&result)));
   return result;
  }
- void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Shared& headBefore,Shared& headAfter,Shared& ridge,Lighting& lights,bool lit,TriangleMaterials& tri){
+ void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Shared& headBefore,Shared& headAfter,Shared& ridge,Shared& envBefore,Shared& envAfter,Lighting& lights,bool lit,TriangleMaterials& tri){
   dispatchWidth=(frameWidth+7)/8;dispatchHeight=(frameHeight+7)/8;
   device=d;maxVertices=stream.capacity/3*3;
   const auto geometryDesc=stream.geometry.resource->GetDesc();
@@ -98,7 +98,7 @@ struct Renderer {
   bottom.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
   top.ScratchAccelerationStructureData=bottom.ScratchAccelerationStructureData+bottomBytes;
   D3D12_HEAP_PROPERTIES h{};h.Type=D3D12_HEAP_TYPE_DEFAULT;
-  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,19,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,21,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
   GPU(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
   // stationShader (LIT) does not reference t12. Preserve its descriptor slot.
   auto cpu=heap->GetCPUDescriptorHandleForHeapStart();
@@ -116,8 +116,10 @@ struct Renderer {
    d->CreateShaderResourceView(headBefore.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(headAfter.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(ridge.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(envBefore.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(envAfter.resource.Get(),nullptr,cpu);cpu.ptr+=step;
   }else throw std::logic_error("full scene required");
-  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,7,15,0,12}};
+  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,9,15,0,12}};
   D3D12_ROOT_PARAMETER params[4]{};
   params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
   params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={4,ranges};

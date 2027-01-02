@@ -36,6 +36,7 @@ static void bugReport(IDXGISwapChain* chain,const DXGI_SWAP_CHAIN_DESC& sc,Route
  }
  if(r&&!r->compareNative){
   auto& rt=r->r;
+  fprintf(f,"atmos062 scatter=%u terrainBatch=%u terrainReady=%d planetReady=%d\n",r->scatterCount,unsigned(rt.planet.batch),rt.planet.terrainReady,rt.planet.ready);
   fprintf(f,"environment=%d headlight=%d\n",rt.hasEnvironment,rt.hasHeadlight);
   auto file=r->rejection.file_name();
   if(auto p=strrchr(file,'\\'))file=p+1;

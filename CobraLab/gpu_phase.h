@@ -11,8 +11,13 @@ constexpr Digest digest(const char* hex){
  }
  return bytes;
 }
-enum class Phase {other,lamp,screen,effects,atmosphere,instruments,cabin,panel,flare,tail,volume,beam,halo,limb,arcs,clouds,air,sprites,streaks,glow,terrainEnd,displayBase,signage,padLight,alphaBatch,alphaTrail};
+enum class Phase {other,lamp,screen,effects,atmosphere,instruments,cabin,panel,flare,tail,volume,beam,halo,limb,arcs,clouds,air,sprites,streaks,glow,terrainEnd,displayBase,signage,padLight,alphaBatch,alphaTrail,scatterMrt,scatterResolve};
 inline Phase identify(Digest v,Digest p){
+ // Intermediate draw between the two scattering layers, EID 12268.
+ if(v==digest("8bdad70a3eb78dc0b9ec4a266c507e7f")&&p==digest("f45ab3ad7b612f6a53bc6fa76e11045d"))return Phase::scatterResolve;
+ // Atmos062 frame 18972, events 12237/12288 and 12258/12308.
+ if(v==digest("f26720b0d42bc23b3df00c125a689dc5")&&p==digest("3b40efe24ec3ec0cf62b9fda3492d5b6"))return Phase::scatterMrt;
+ if(v==digest("d654a85e54e4b8876f3d494b8db2a4cf")&&p==digest("0f22960f4e25643e807d2b7e12f6f4e5"))return Phase::scatterResolve;
  // RenderDoc 129543 events 20724/49 and 20850/98, before the cockpit.
  if(v==digest("28d1c15bc0cffe6390166eb3afc8dd07")&&p==digest("165963de226484b7d442fc1c47784b4d"))return Phase::alphaBatch;
  if(v==digest("d035eea99499b1e15b64d5ffd001c0f3")&&p==digest("20a662416599c976b075a40d4e94c387"))return Phase::alphaTrail;

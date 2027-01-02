@@ -1,18 +1,18 @@
-# EDPT v0.61 · Licht und Schatten für Elite Dangerous Odyssey
+# EDPT v0.62 · Licht und Schatten für Elite Dangerous Odyssey
 
 **EDPT ist ein experimenteller Hybridrenderer für Windows x64.** Er nutzt die Szene, die Elite gerade für deine Kamera vorbereitet, und berechnet die Beleuchtung vieler Oberflächen auf der Grafikkarte neu. Dazu kombiniert er die DirectX-11-Ausgabe des Spiels mit DirectX 12 und hardwarebeschleunigtem Raytracing (DXR). Du kannst im laufenden Spiel mit **Strg+F6** zwischen der normalen Darstellung und EDPT wechseln.
 
-## EDPT v0.61 – Schnellere Schatten zu Fuß
+## EDPT v0.62 – Atmosphäre und HUD auf Planeten
 
-- Bei großen Punktlichtquellen mit 200 Metern Radius verfolgt EDPT die Schattenstrahlen von der Lichtquelle zur Oberfläche. Das spart GPU-Zeit, besonders im Inneren von Flottenträgern. Der Gewinn hängt von Blickrichtung und Beleuchtung ab.
-- Die Cockpit-Beleuchtung bleibt unverändert. Elite berechnet weiterhin den Schatten der eigenen Figur. Seine weichen Kanten können beim Bewegen der Kamera flimmern.
-- **Strg+F11** misst den laufenden Renderer über 160 Bilder. Die zusätzlichen Vergleichsläufe für Lichtvarianten entfallen.
+- EDPT übernimmt die atmosphärische Streuung nach dem letzten Streudurchgang. So bleiben Himmel und Umgebungslicht auf Planeten erhalten.
+- Elite zeichnet Visierreflexionen und Instrumente anschließend über das DX12-Bild. Die HUD-Erkennung berücksichtigt auch das SRV.
+- Für weit entfernte Flächen und fehlende Geometrietreffer nutzt EDPT bei vollständiger Geländeaufnahme das Originalbild, um schwarze Streifen am Horizont zu vermeiden.
 
-## Installation von EDPT v0.61
+## Installation von EDPT v0.62
 
-Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.61/EDPT-0.61-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
+Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.62/EDPT-0.62-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
 
-1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.61/EDPT-0.61-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.61-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
+1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.62/EDPT-0.62-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.62-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
 2. Öffne in Steam die lokalen Dateien von Elite Dangerous und darin `Products\elite-dangerous-odyssey-64`. Bei anderen Bibliotheken oder Launchern suche den Ordner mit **EliteDangerous64.exe**.
 3. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere ausschließlich die neue **dxgi.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
 
@@ -90,4 +90,4 @@ Prüfe den Inhalt vor der Weitergabe. Füge bei einem [GitHub-Issue](https://git
 
 ## Quellen und Entwicklung
 
-Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.61/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.61/BUILD.md).
+Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.62/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.62/BUILD.md).

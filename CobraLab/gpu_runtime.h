@@ -43,7 +43,7 @@ struct Runtime {
  ComPtr<ID3D11VertexShader> aaVS;
  ComPtr<ID3D11PixelShader> aaPS;
  ComPtr<ID3D11ShaderResourceView> aaInput;
- Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter,ridge;
+ Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter,ridge,envBefore,envAfter;
  unsigned lightBits=48;
  bool onFoot=false,hasHeadlight=false,hasEnvironment=false;
  ComPtr<ID3D11RenderTargetView> coneTarget;
@@ -97,6 +97,8 @@ struct Runtime {
   if(full){
    cones.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
    GPU(a->CreateRenderTargetView(cones.texture.Get(),nullptr,&coneTarget));
+   envBefore.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
+   envAfter.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
    headBefore.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
    ridge.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R8_UNORM,D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET);
    headAfter.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
@@ -119,7 +121,7 @@ struct Runtime {
   GPU(a->CreateVertexShader(edgeVS,sizeof(edgeVS),nullptr,&aaVS));
   GPU(a->CreatePixelShader(edgePS,sizeof(edgePS),nullptr,&aaPS));
   GPU(a->CreateShaderResourceView(traced.texture.Get(),nullptr,&aaInput));
-  renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,headBefore,headAfter,ridge,lights,full,tri);
+  renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,headBefore,headAfter,ridge,envBefore,envAfter,lights,full,tri);
   for(auto& x:commands){
    GPU(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&x.alloc)));
    GPU(d->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,x.alloc.Get(),nullptr,IID_PPV_ARGS(&x.list)));

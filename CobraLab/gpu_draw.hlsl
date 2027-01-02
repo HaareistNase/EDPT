@@ -8,6 +8,8 @@ Texture2D<uint4> records : register(t6);
 Texture2D<float3> beforeFlare : register(t15);
 Texture2D<float3> afterFlare : register(t16);
 cbuffer LayerFlags : register(b0) { uint activeLayers;  };
+Texture2D<float3> envBefore:register(t22);
+Texture2D<float3> envAfter:register(t23);
 Texture2D<float3> headBefore:register(t19);
 Texture2D<float> cockpitRidge:register(t21);
 float ridgeAt(uint2 p){
@@ -262,6 +264,14 @@ void main(uint2 p : SV_DispatchThreadID) {
     if(bound&&surface)color=mat.diffuse;
 #endif
 #ifdef ENABLE_DIRECT
+#ifdef LIT
+    // Native far terrain can write the G-buffer outside the traced mesh.
+    // Use the resolved HDR sample only with a complete terrain snapshot.
+    [branch] if((activeLayers&68)==68 && (!visible || !bound || ray.TMax>500.0)){
+        image[p]=float4(originalPlanet.rgb,0);
+        return;
+    }
+#endif
     float vis=1;
     float3 radiance=surface?emission[p]:sky[p];
     if(visible && bound && surface)
@@ -315,21 +325,21 @@ void main(uint2 p : SV_DispatchThreadID) {
 #endif
     radiance=max(radiance,0);
     // The sky and planet paths above already use original game pixels.
-    // The native environment delta reuses the idle headlight pair.
-    [branch] if((activeLayers & 8) || ((activeLayers & 128) && surface && !normalOnly)){
+    // Two independent HDR intervals. Intervening direct lights already run in DXR.
+    [branch] if(activeLayers & 8){
         float3 lamp=headAfter[p]-headBefore[p];
+        if(all(isfinite(lamp)))radiance+=max(0,lamp);
+    }
+    [branch] if((activeLayers & 128) && surface && !normalOnly){
+        float3 prior=envBefore[p];
+        float3 lamp=envAfter[p]-prior;
         if(all(isfinite(lamp))){
             lamp=max(0,lamp);
-            [branch] if(activeLayers & 128){
-                // Native R11G11B10 additions round independently. Suppress only
-                // unresolved chroma in small deltas, preserving their luminance.
-                float3 steps=asfloat(asuint(headBefore[p]) & 0x7f800000u)*float3(1./64,1./64,1./32);
-                float y=dot(lamp,float3(.2126,.7152,.0722));
-                float3 error=abs(lamp-y)/max(steps,1e-12);
-                float confidence=smoothstep(.5,2.,max(error.x,max(error.y,error.z)));
-                lamp=lerp(y.xxx,lamp,confidence);
-            }
-            radiance+=lamp;
+            float3 steps=asfloat(asuint(prior) & 0x7f800000u)*float3(1./64,1./64,1./32);
+            float y=dot(lamp,float3(.2126,.7152,.0722));
+            float3 error=abs(lamp-y)/max(steps,1e-12);
+            float confidence=smoothstep(.5,2.,max(error.x,max(error.y,error.z)));
+            radiance+=lerp(y.xxx,lamp,confidence);
         }
     }
     [branch] if(activeLayers & 2){
