@@ -15,13 +15,6 @@ fxc /nologo /T cs_5_0 /E retain /Fh feed_generated\retain.h /Vn retainShader ter
 fxc /nologo /T cs_5_0 /E terrain /Fh feed_generated\terrain.h /Vn terrainShader terrain.hlsl || exit /b 1
 dxc -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\station.h -Vn stationShader || exit /b 1
 dxc -DFOOT_SHADOWS -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\foot.h -Vn footShader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=1 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace1.h -Vn trace1Shader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=2 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace2.h -Vn trace2Shader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=3 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace3.h -Vn trace3Shader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=4 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace4.h -Vn trace4Shader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=5 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace5.h -Vn trace5Shader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=6 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace6.h -Vn trace6Shader || exit /b 1
-dxc -DFOOT_SHADOWS -DLIGHT_TEST=7 -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\trace7.h -Vn trace7Shader || exit /b 1
 fxc /nologo /D CHECK_XYZ=1 /T cs_5_0 /E convert /Fh feed_generated\same.h /Vn sameShader gpu_feed.hlsl || exit /b 1
 for %%i in (convert bake) do fxc /nologo /T cs_5_0 /E %%i /Fh feed_generated\%%i.h /Vn %%iShader gpu_feed.hlsl || exit /b 1
 fxc /nologo /D GROUPED=1 /T cs_5_0 /E bake /Fh feed_generated\grouped.h /Vn groupedShader gpu_feed.hlsl || exit /b 1

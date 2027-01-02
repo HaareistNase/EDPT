@@ -1,6 +1,6 @@
 # Credits und Lizenzhinweise
 
-EDPT v0.60 (Path78-AA) nutzt folgende Komponenten. Die Lizenztexte liegen im Ordner licenses.
+EDPT v0.61 (Path78-AA) nutzt folgende Komponenten. Die Lizenztexte liegen im Ordner licenses.
 
 - EDPE von filispeen, Apache License 2.0, siehe licenses/EDPE-Apache-2.0.txt. Basis der DXGI- und D3D11-Integration. EDPT ändert die Erfassung der Geometrie und die Ausgabe über DX12. https://github.com/filispeen/EDPE
 - Dear ImGui, Copyright (c) 2014–2026 Omar Cornut, MIT, siehe licenses/Dear-ImGui-MIT.txt.

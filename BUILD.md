@@ -1,4 +1,4 @@
-# EDPT v0.60 bauen
+# EDPT v0.61 bauen
 
 Die folgenden Befehle gelten für die x64 Native Tools Command Prompt von Visual Studio 2022 mit C++ und Windows SDK. cl, link, cmake, nmake, git, fxc und dxc müssen verfügbar sein. RenderDoc mit renderdoc_app.h unter C:\Program Files\RenderDoc installieren oder INCLUDE ergänzen.
 

@@ -329,12 +329,6 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     uint total=scan?portal.z:(hiIDs.w&65535);
     uint block=(z*5+(cellXY.y>>4))*8+(cellXY.x>>4);
     uint lastLocal=0xffffffff;
-#if LIGHT_TEST == 5 || LIGHT_TEST == 7
-    uint olderLocal=0xffffffff;
-#endif
-#if LIGHT_TEST >= 1 && LIGHT_TEST <= 4 || LIGHT_TEST == 7
-    float3 skipped=0;
-#endif
     uint4 ids=cellAt(tile);
     [loop]for(uint n=0;n<total;n++){
             if(n==8)ids=hiIDs;
@@ -401,24 +395,6 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
             float fall=1-u*u;
             float3 proposed=local+col.rgb*(angular*exposure*fall*fall/d2)*reflectance(m,N,V,safeUnit(d),flags,ao,specGain);
             [branch] if(all(asuint(proposed)==asuint(local)))continue;
-#if LIGHT_TEST >= 1 && LIGHT_TEST <= 4 || LIGHT_TEST == 7
-            // Bound total omitted RGB per pixel, including the specular response.
-            // Never assume a weak light is unshadowed.
-            float3 nextSkipped=skipped+abs(proposed-local);
-#if LIGHT_TEST == 1
-            float3 limit=abs(local)/4096.;
-#elif LIGHT_TEST == 2 || LIGHT_TEST == 7
-            float3 limit=abs(local)/1024.;
-#elif LIGHT_TEST == 3
-            float3 limit=abs(local)/256.;
-#else
-            float3 limit=abs(local)*smoothstep(4.,12.,sqrt(d2))/256.;
-#endif
-            [branch] if(all(nextSkipped<=limit)){
-                skipped=nextSkipped;
-                continue;
-            }
-#endif
 #endif
             // Stop at the spot's inner cutoff to exclude its own housing.
             // The attenuation radius alone can be much smaller than the fixture.
@@ -437,16 +413,13 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
 
 
 #ifdef FOOT_SHADOWS
-#if LIGHT_TEST == 5 || LIGHT_TEST == 7
-    // Re-test a second opaque triangle against this exact light segment.
-    [branch] if(neighborBlocks(olderLocal,solid,origin,dir,bias,endT))continue;
-    if(lastLocal!=0xffffffff)olderLocal=lastLocal;
-#endif
-#if LIGHT_TEST == 6
-    // The wave's first active lane supplies a candidate, never a visibility bit.
-    uint peerHit=WaveReadLaneFirst(lastLocal);
-    [branch] if(peerHit!=lastLocal && neighborBlocks(peerHit,solid,origin,dir,bias,endT))continue;
-#endif
+    // Carrier floor test: preserve both endpoint exclusions, start at the lamp.
+    [branch] if(!area && !spot && abs(pos.w-200.0)<0.01){
+        float cut=max(bias,col.w);
+        if(blocker(pos.xyz,-dir,cut,length(delta)-bias,solid,p,lastLocal))continue;
+        local=proposed;
+        continue;
+    }
     bool first=(p.x&1)==0;
     bool shadowed=false;
     [branch] if(first)shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);

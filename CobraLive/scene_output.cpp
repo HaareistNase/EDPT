@@ -152,7 +152,7 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
    bugReport(source,sc,sceneFixture(),native,map);
    if(!native&&output){
     auto& rt=sceneFixture()->r;
-    rt.renderer.frames.start(rt.queue.Get(),160,rt.renderer.hdr.Get());
+    rt.renderer.frames.start(rt.queue.Get());
     rt.aoTimes.start(rt.c.Get());
    }
   }

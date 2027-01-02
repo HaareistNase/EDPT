@@ -5,13 +5,6 @@
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
 #include "feed_generated/foot.h"
-#include "feed_generated/trace1.h"
-#include "feed_generated/trace2.h"
-#include "feed_generated/trace3.h"
-#include "feed_generated/trace4.h"
-#include "feed_generated/trace5.h"
-#include "feed_generated/trace6.h"
-#include "feed_generated/trace7.h"
 #endif
 namespace feed {
 
@@ -22,15 +15,17 @@ namespace feed {
  };
 struct Renderer {
  FrameTimes frames;
- static constexpr UINT rowsPerBlock=32,block=rowsPerBlock*4096*3;
+ static constexpr UINT rowsPerBlock=1024,block=rowsPerBlock*Stream::width*3;
+ static_assert(block/3==4194304);
+ static constexpr UINT maxBlocks=(EDPT_MAX_ROWS*Stream::width+block-1)/block;
  UINT rebuilt=0;
  UINT64 stride=0,workStride=0;
- bool dirty[EDPT_MAX_ROWS/rowsPerBlock+1]{};
+ bool dirty[maxBlocks]{};
 
  ComPtr<ID3D12Device5> device;
  ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
- ComPtr<ID3D12PipelineState> pipeline,footPipeline,probe[7];
+ ComPtr<ID3D12PipelineState> pipeline,footPipeline;
  ID3D12PipelineState* pipelineFor(UINT layers) const noexcept {
   // Runtime::trace assigns bit 8 from the current on-foot state.
   return (layers & 256u) && footPipeline ? footPipeline.Get() : pipeline.Get();
@@ -63,15 +58,24 @@ struct Renderer {
   D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO a{},b{};
 
   const UINT n=(maxVertices+block-1)/block;
-  geo.Triangles.VertexCount=block;
+  geo.Triangles.VertexCount=std::min(block,maxVertices);
   D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO part{};
   d->GetRaytracingAccelerationStructurePrebuildInfo(&bottom.Inputs,&part);
   geo.Triangles.VertexCount=maxVertices;
   if(!part.ResultDataMaxSizeInBytes||maxVertices/3>=1u<<24)throw std::runtime_error("BLAS bounds");
   stride=(part.ResultDataMaxSizeInBytes+255)&~255ull;
   workStride=(part.ScratchDataSizeInBytes+255)&~255ull;
-  a.ResultDataMaxSizeInBytes=n*stride;
-  a.ScratchDataSizeInBytes=n*workStride;
+  // Reserve only the actual remainder for the last BLAS. The large
+  // block size would otherwise waste up to nearly four million triangles.
+  auto tail=part;
+  if(n>1 && maxVertices%block){
+   geo.Triangles.VertexCount=maxVertices%block;
+   d->GetRaytracingAccelerationStructurePrebuildInfo(&bottom.Inputs,&tail);
+   geo.Triangles.VertexCount=maxVertices;
+   if(!tail.ResultDataMaxSizeInBytes)throw std::runtime_error("BLAS tail");
+  }
+  a.ResultDataMaxSizeInBytes=(n-1)*stride+tail.ResultDataMaxSizeInBytes;
+  a.ScratchDataSizeInBytes=(n-1)*workStride+tail.ScratchDataSizeInBytes;
   top.Inputs.NumDescs=n;
   d->GetRaytracingAccelerationStructurePrebuildInfo(&top.Inputs,&b);
   blas=buffer(a.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,true);
@@ -144,13 +148,6 @@ struct Renderer {
   if(SUCCEEDED(d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1,&caps,sizeof(caps))) && caps.WaveOps){
    pd.CS={footShader,sizeof(footShader)};
    if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&footPipeline))))footPipeline.Reset();
-   pd.CS={trace1Shader,sizeof(trace1Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[0]))))probe[0].Reset();
-   pd.CS={trace2Shader,sizeof(trace2Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[1]))))probe[1].Reset();
-   pd.CS={trace3Shader,sizeof(trace3Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[2]))))probe[2].Reset();
-   pd.CS={trace4Shader,sizeof(trace4Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[3]))))probe[3].Reset();
-   pd.CS={trace5Shader,sizeof(trace5Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[4]))))probe[4].Reset();
-   pd.CS={trace6Shader,sizeof(trace6Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[5]))))probe[5].Reset();
-   pd.CS={trace7Shader,sizeof(trace7Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[6]))))probe[6].Reset();
   }
 #endif
  }
@@ -199,38 +196,9 @@ struct Renderer {
   l->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart());
   l->SetComputeRootShaderResourceView(2,positions->GetGPUVirtualAddress());
   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-  auto& capture=frames.slot[frames.current];
-  bool check=false;
-  if(capture.pending){
-   // RGB budgets 1/4096, 1/1024, 1/256, distance-weighted 1/256,
-   // second blocker, wave blocker, budget + second blocker, reference.
-   UINT i=(frames.capacity-1-frames.remaining)%8;
-   auto* test=i<7?probe[i].Get():pipelineFor(layers);
-   if(test && (layers&256u) && footPipeline){
-    capture.row.mode=i+1;
-    // Slot zero owns the readback pair. Stride 9 cycles through all 8 tests.
-    check=frames.pair && frames.current==0 && (frames.capacity-1-frames.remaining)%9<3;
-    if(check)capture.row.diff=-2;
-    l->SetPipelineState(test);
-    l->Dispatch(dispatchWidth,dispatchHeight,1);
-    fence.UAV.pResource=hdr.Get();l->ResourceBarrier(1,&fence);
-    l->SetPipelineState(pipelineFor(layers));
-   }
-   frames.stamp(l,3);
-   if(check){
-    transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
-    frames.snapshot(l,hdr.Get(),0);
-    transition(hdr.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-   }
-  }
   l->Dispatch(dispatchWidth,dispatchHeight,1);
   transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
-  frames.stamp(l,4);
-  if(check){
-   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE);
-   frames.snapshot(l,hdr.Get(),1);
-   transition(hdr.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_COMMON);
-  }
+  frames.stamp(l,3);
   transition(positions.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
  }
 };

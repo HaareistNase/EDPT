@@ -298,7 +298,10 @@ struct Runtime {
      std::fill_n(renderer.dirty,std::size(renderer.dirty),false);
      for(UINT i=0;i<rowCount;++i)
       if(stream.dirtyRow[i])renderer.dirty[i/Renderer::rowsPerBlock]=true;
-     job.replaceWithReuse(false);
+     // If every active BLAS changed the recorded full rebuild is already correct.
+     const UINT blocks=(stream.count+Renderer::block-1)/Renderer::block;
+     if(!std::all_of(renderer.dirty,renderer.dirty+blocks,[](bool changed){return changed;}))
+      job.replaceWithReuse(false);
      stable=true;scheduleProbe(false);
     }else scheduleProbe(true);
    }
