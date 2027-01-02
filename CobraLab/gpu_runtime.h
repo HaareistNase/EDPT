@@ -60,7 +60,12 @@ struct Runtime {
  UINT64 done=0;
  UINT pendingVertices=0;
  bool stable=false;
- UINT reusableVertices=0,comparisonDelay=0;
+ UINT reusableVertices=0,comparisonDelay=0,denseRun=0;
+ // An isolated dense frame skips one probe. Sustained motion backs off.
+ void scheduleProbe(bool dense){
+  denseRun=dense?std::min(denseRun+1,3u):0;
+  comparisonDelay=(1u<<denseRun)-1;
+ }
  bool full=false,active=false,materials=false;
  void init(ID3D11Device5* a,ID3D11DeviceContext4* ctx,ID3D12Device5* d,ID3D12CommandQueue* q,ID3DBlob* convert,ID3DBlob* isolate,ID3DBlob* cluster,ID3DBlob* decoder){
   c=ctx;queue=q;full=isolate!=nullptr;
@@ -123,6 +128,7 @@ struct Runtime {
    GPU(sync.second->SetEventOnCompletion(target,nullptr));
   }
   GPU(renderer.device->GetDeviceRemovedReason());
+  times.collect(index);
   times.slot[index].ready=0;
  }
  void drain(){
@@ -187,15 +193,17 @@ struct Runtime {
   Runtime& rt;
   UINT layers;
   PTP_WORK work=nullptr;
-  bool threaded=false,reuse=false;
+  bool threaded=false,reuse=false,partial=false;
   std::exception_ptr failure;
   void render(ID3D12GraphicsCommandList4* l){
-   rt.renderer.record(l,rt.stream,layers,reuse);
+   rt.renderer.record(l,rt.stream,layers,reuse,partial);
   }
   void record(){
    auto& ts=rt.renderer.frames;
    ts.current=UINT((rt.done/2)%FrameSlots::slots);
    rt.retire(ts.current);
+   LARGE_INTEGER now{};QueryPerformanceCounter(&now);
+   ts.begin(rt.stream.count,rt.grid.count,layers,now.QuadPart);
    auto& cmd=rt.commands[ts.current];
    GPU(cmd.alloc->Reset());GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
    render(cmd.list.Get());
@@ -205,10 +213,11 @@ struct Runtime {
    auto& self=*static_cast<RecordJob*>(context);
    try{self.record();}catch(...){self.failure=std::current_exception();}
   }
-  void replaceWithReuse(){
+  void replaceWithReuse(bool all=true){
    auto& cmd=rt.commands[rt.renderer.frames.current];
    GPU(cmd.list->Reset(cmd.alloc.Get(),nullptr));
-   reuse=true;
+   reuse=all;partial=!all;
+   if(all)rt.renderer.frames.slot[rt.renderer.frames.current].row.bits|=0x80000000u;
    render(cmd.list.Get());
    GPU(cmd.list->Close());
   }
@@ -237,14 +246,21 @@ struct Runtime {
   if(ground&&!onFoot)hasEnvironment=false;
   RecordJob job{*this,UINT(onFoot)<<8|UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|UINT(hasEnvironment)<<7|lightBits};
   // The retired sample is a scheduling hint only. Never reuse from it.
-  const bool adaptive=true; // Same exact reuse policy on both sides.
+
   const bool eligible=stream.checked&&stream.count==reusableVertices;
-  if(!adaptive||!eligible){pendingVertices=0;stable=false;}
-  if(adaptive&&eligible&&pendingVertices){
+  UINT checks=UINT(bool(stream.checked))|UINT(eligible)*2|UINT(comparisonDelay!=0)*4|UINT(pendingVertices!=0)*8;
+  int retiredRows=-1,currentRows=-1;
+  UINT witness=0,bins=0;
+  // A retired result only predicts whether a blocking read may pay off.
+  const UINT rowCount=(stream.count/3+4095)/4096;
+  auto sparse=[&](UINT rows){return rows<=rowCount/4;};
+  if(!eligible){pendingVertices=0;stable=false;}
+  if(eligible&&pendingVertices){
    UINT old=~0u;
    if(pendingVertices!=stream.count)pendingVertices=0;
-   else if(stream.identical(c.Get(),old)){stable=true;pendingVertices=0;}
-   else if(old!=~0u){pendingVertices=0;comparisonDelay=31;}
+   else if(stream.identical(c.Get(),old)){stable=true;pendingVertices=0;scheduleProbe(false);}
+   else if(old!=~0u){pendingVertices=0;stable=sparse(old);scheduleProbe(!stable);}
+   if(old!=~0u){retiredRows=int(old);witness=stream.witness;bins=stream.dirtyBins;}
   }
   const bool compare=eligible&&!comparisonDelay&&!pendingVertices;
   reusableVertices=0;
@@ -265,18 +281,32 @@ struct Runtime {
   // Only a successful Map of this submission can elide BLAS and TLAS.
   if(compare){
    UINT dirty=~0u;
-   if((adaptive||sync.second->GetCompletedValue()==done+1)
-      &&stream.identical(c.Get(),dirty,stable)){
+   if(stream.identical(c.Get(),dirty,stable)){
     job.replaceWithReuse();
-    stable=adaptive;
+    stable=true;scheduleProbe(false);
    }else{
     stable=false;
-    if(adaptive&&dirty==~0u)pendingVertices=stream.count;
-    else comparisonDelay=dirty==~0u?63:31;
+    if(dirty==~0u)pendingVertices=stream.count;
+    else if(sparse(dirty)){
+     // Only current, successfully mapped bits can skip a block.
+     std::fill_n(renderer.dirty,std::size(renderer.dirty),false);
+     for(UINT i=0;i<rowCount;++i)
+      if(stream.dirtyRow[i])renderer.dirty[i/Renderer::rowsPerBlock]=true;
+     job.replaceWithReuse(false);
+     stable=true;scheduleProbe(false);
+    }else scheduleProbe(true);
    }
+   if(dirty!=~0u){currentRows=int(dirty);witness=stream.witness;bins=stream.dirtyBins;}
   }
-  auto& times=renderer.frames;
+   auto& times=renderer.frames;
   auto& l=commands[times.current].list;
+  auto& sample=times.slot[times.current];
+  if(sample.pending){
+   sample.row.rebuilt=renderer.rebuilt;sample.row.blocks=renderer.top.Inputs.NumDescs;
+   sample.row.checks=checks|UINT(compare)*16;
+   sample.row.retired=retiredRows;sample.row.current=currentRows;
+   sample.row.witness=witness;sample.row.bins=bins;
+  }
   GPU(queue->Wait(sync.second.Get(),done+1));
   ID3D12CommandList* list=l.Get();queue->ExecuteCommandLists(1,&list);
   GPU(queue->Signal(sync.second.Get(),done+2));done+=2;active=false;

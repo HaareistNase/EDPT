@@ -100,14 +100,16 @@ struct Stream {
   if(FAILED(dev->CreateBuffer(&b,nullptr,&staging)))return;
   dev->CreateComputeShader(sameShader,sizeof(sameShader),nullptr,&checked);
  }
- UINT witness=0;
+ UINT dirtyRow[4096]{};
+ UINT witness=0,dirtyBins=0;
  bool identical(ID3D11DeviceContext* ctx,UINT& dirty,bool wait=false){
   D3D11_MAPPED_SUBRESOURCE map{};
   if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,wait?0:D3D11_MAP_FLAG_DO_NOT_WAIT,&map)))return false;
-  dirty=witness=0;
+  dirty=witness=dirtyBins=0;
   for(UINT i=0;i<(count/3+width-1)/width;++i){
    UINT x=static_cast<const UINT*>(map.pData)[i];
-   if(x){if(!dirty)witness=i*width+x;++dirty;}
+   dirtyRow[i]=x;
+   if(x){dirtyBins|=1u<<UINT(UINT64(i)*32/((count/3+width-1)/width));if(!dirty)witness=i*width+x;++dirty;}
   }
   const bool same=dirty==0;
   ctx->Unmap(staging.Get(),0);return same;

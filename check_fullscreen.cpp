@@ -68,7 +68,12 @@ int main(int argc,char** argv){
  }
  // Only verified frames should reach Present after selecting DX12.
  if(!expect(false,false)||!expect(true,true)||!sceneFixture())return 1;
- auto route=sceneFixture();if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
+ auto route=sceneFixture();
+ for(UINT delay:{1u,3u,7u,7u,0u,1u,0u}){
+  route->r.scheduleProbe(delay!=0);
+  if(route->r.comparisonDelay!=delay)return 42;
+ }
+ if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
  if(!expect(false,true)||route->compareNative)return 3;
  if(!route->r.aa||showStatus)return 22;
  filterKey=true;

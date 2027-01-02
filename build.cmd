@@ -13,6 +13,7 @@ fxc /nologo /T cs_5_0 /E groundLight /Fh feed_generated\ground.h /Vn groundShade
 fxc /nologo /T cs_5_0 /E retain /Fh feed_generated\retain.h /Vn retainShader terrain.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E terrain /Fh feed_generated\terrain.h /Vn terrainShader terrain.hlsl || exit /b 1
 dxc -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\station.h -Vn stationShader || exit /b 1
+dxc -DFOOT_SHADOWS -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\foot.h -Vn footShader || exit /b 1
 fxc /nologo /D CHECK_XYZ=1 /T cs_5_0 /E convert /Fh feed_generated\same.h /Vn sameShader gpu_feed.hlsl || exit /b 1
 for %%i in (convert bake) do fxc /nologo /T cs_5_0 /E %%i /Fh feed_generated\%%i.h /Vn %%iShader gpu_feed.hlsl || exit /b 1
 fxc /nologo /D GROUPED=1 /T cs_5_0 /E bake /Fh feed_generated\grouped.h /Vn groupedShader gpu_feed.hlsl || exit /b 1

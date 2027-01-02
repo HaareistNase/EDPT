@@ -31,7 +31,7 @@ bool blocker(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p,o
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES|RAY_FLAG_FORCE_NON_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(world,0,255,shadow);
     while(q.Proceed()){
-        uint k=q.CandidatePrimitiveIndex();
+        uint k=(q.CandidateInstanceID()+q.CandidatePrimitiveIndex());
         if(k==self)continue;
         uint4 r=links[uint2(k%4096,k/4096)];
         // Exclude screen-space decals, normal-only passes and the dithered glass.
@@ -45,7 +45,7 @@ bool blocker(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p,o
     }
     kHit=0xffffffff;
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return false;
-    uint id=q.CommittedPrimitiveIndex();
+    uint id=(q.CommittedInstanceID()+q.CommittedPrimitiveIndex());
     if(links[uint2(id%4096,id/4096)].y==0)kHit=id;
     return true;
 }
@@ -75,6 +75,21 @@ bool coversRay(float3 o,float3 dir,float bias,uint k,float limit=1e7){
 // Positions are snapped to 1/256 pixel in viewPoint. Allow two
 // subpixel units for snap differences and a relative FP32 error bound.
 // A full pixel here can otherwise move the origin through a nearby wall.
+
+#ifdef FOOT_SHADOWS
+// Only exchange opaque triangle IDs, never a visibility bit. Read active lanes only.
+uint neighborID(uint cached,uint2 p){
+    uint lane=WaveGetLaneIndex(), peer=lane^1u;
+    uint4 active=WaveActiveBallot(true);
+    bool paired=(active[peer>>5] & (1u<<(peer&31)))!=0;
+    uint3 other=WaveReadLaneAt(uint3(cached,p),paired?peer:lane);
+    return paired && all(other.yz==(p^uint2(1,0))) ? other.x:0xffffffff;
+}
+bool neighborBlocks(uint k,uint self,float3 origin,float3 dir,float bias,float endT){
+    [branch] if(k==0xffffffff || k==self)return false;
+    return coversRay(origin,dir,bias,k,endT);
+}
+#endif
 float shadowBias(float3 P){
     float scale=max(abs(P.x),max(abs(P.y),abs(P.z)));
     return max(.004,abs(P.z)/(128*lampAt(1).w)+scale*0.000002);
@@ -87,8 +102,25 @@ bool tubeVisible(float3 P,float3 face,float3 d,float emitterRadius,uint solid,ui
 #ifdef FAST_SHADOW
     [branch] if(endT<=bias)return true;
     float3 dir=safeUnit(path);
+
     [branch] if(lastTube!=0xffffffff)if(coversRay(P+offset,dir,bias,lastTube,endT))return false;
+
+
+#ifdef FOOT_SHADOWS
+    bool lead=(p.x&1)==0;
+    bool closed=false;
+    [branch] if(lead)closed=blocker(P+offset,dir,bias,endT,solid,p,lastTube);
+    uint peer=neighborID(lead?lastTube:0xffffffff,p);
+    [branch] if(!lead){
+        [branch] if(neighborBlocks(peer,solid,P+offset,dir,bias,endT)){
+            lastTube=peer;
+            closed=true;
+        }else closed=blocker(P+offset,dir,bias,endT,solid,p,lastTube);
+    }
+    return !closed;
+#else
     return !blocker(P+offset,dir,bias,endT,solid,p,lastTube);
+#endif
 #else
     return endT<=bias || !occluded(P+offset,safeUnit(path),bias,endT,solid,p);
 #endif
@@ -252,9 +284,11 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
             float3 side=axis*.0035;
             float3 tangent=axis-face*dot(axis,face);
             float3 o=origin+radius*tangent,dir=safeUnit(L+side);
+
             [branch] if(lastBlock!=0xffffffff){
                 if(coversRay(o,dir,bias,lastBlock))continue;
             }
+
             if(!blocker(o,dir,bias,1e7,solid,p,lastBlock)){
                 openAxis=axis;
                 lit+=1;
@@ -353,6 +387,11 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
 #ifdef FAST_SHADOW
             if(!(flags&32) && dot(N,safeUnit(d))<=0)continue;
 #endif
+#ifdef FOOT_SHADOWS
+            float fall=1-u*u;
+            float3 proposed=local+col.rgb*(angular*exposure*fall*fall/d2)*reflectance(m,N,V,safeUnit(d),flags,ao,specGain);
+            [branch] if(all(asuint(proposed)==asuint(local)))continue;
+#endif
             // Stop at the spot's inner cutoff to exclude its own housing.
             // The attenuation radius alone can be much smaller than the fixture.
             {
@@ -365,15 +404,37 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
 #ifdef FAST_SHADOW
                 [branch] if(endT>bias){
                     float3 dir=safeUnit(delta);
+
                     [branch] if(lastLocal!=0xffffffff)if(coversRay(origin,dir,bias,lastLocal,endT))continue;
+
+
+#ifdef FOOT_SHADOWS
+                    bool first=(p.x&1)==0;
+                    bool shadowed=false;
+                    [branch] if(first)shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);
+                    uint candidate=neighborID(first?lastLocal:0xffffffff,p);
+                    [branch] if(!first){
+                        [branch] if(neighborBlocks(candidate,solid,origin,dir,bias,endT)){
+                            lastLocal=candidate;
+                            shadowed=true;
+                        }else shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);
+                    }
+                    if(shadowed)continue;
+#else
                     if(blocker(origin,dir,bias,endT,solid,p,lastLocal))continue;
+#endif
+
                 }
 #else
                 if(endT>bias && occluded(origin,safeUnit(delta),bias,endT,solid,p))continue;
 #endif
             }
+#ifdef FOOT_SHADOWS
+            local=proposed;
+#else
             float fall=1-u*u;
             local+=col.rgb*(angular*exposure*fall*fall/d2)*reflectance(m,N,V,safeUnit(d),flags,ao,specGain);
+#endif
     }
 #ifdef SUN_ONLY
     return direct;

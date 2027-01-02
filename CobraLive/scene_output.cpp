@@ -155,7 +155,13 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   static thread_local bool held11=false;
   bool key11=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_F11)&0x8000);
   if(key11&&!held11&&GetForegroundWindow()==sc.OutputWindow)
+  {
    bugReport(source,sc,sceneFixture(),native,map);
+   if(!native&&output){
+    auto& rt=sceneFixture()->r;
+    rt.renderer.frames.start(rt.queue.Get());
+   }
+  }
   held11=key11;
   if(toggle)failedDX12=false;
   if(!native&&failedDX12){Sleep(1);return true;}

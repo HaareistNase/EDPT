@@ -123,7 +123,7 @@ void main(uint2 p : SV_DispatchThreadID) {
         nearestOverlay=1e30; depthOnly=1e30;
         hit.TraceRayInline(world,0,255,ray);
         while(hit.Proceed()){
-            uint candidate=hit.CandidatePrimitiveIndex();
+            uint candidate=(hit.CandidateInstanceID()+hit.CandidatePrimitiveIndex());
             uint4 record=links[uint2(candidate%4096,candidate/4096)];
             // Null PS prepass has depth writes but no material. Keep it
             // separate so equal-depth colour draws can still pass GreaterEqual.
@@ -152,7 +152,7 @@ void main(uint2 p : SV_DispatchThreadID) {
         visible=false;
         ray.TMax=depthOnly;
     }
-    uint id=visible?hit.CommittedPrimitiveIndex():0;
+    uint id=visible?(hit.CommittedInstanceID()+hit.CommittedPrimitiveIndex()):0;
     uint hitSolid=id;
     float2 solidBary=visible?hit.CommittedTriangleBarycentrics():0;
     if(visible)ray.TMax=hit.CommittedRayT();
@@ -164,7 +164,7 @@ void main(uint2 p : SV_DispatchThreadID) {
     hit.TraceRayInline(world,0,255,ray);
     uint winner=0;
     while(hit.Proceed()){
-        uint k=hit.CandidatePrimitiveIndex();
+        uint k=(hit.CandidateInstanceID()+hit.CandidatePrimitiveIndex());
         uint4 d=links[uint2(k%4096,k/4096)];
         if(d.y==0xffffffff && d.x==6 && hit.CandidateTriangleFrontFace())
             winner=max(winner,k+1);
@@ -213,7 +213,7 @@ void main(uint2 p : SV_DispatchThreadID) {
             uint largestCandidate=0;
             hit.TraceRayInline(world,0,255,ray);
             while(hit.Proceed()){
-                uint k=hit.CandidatePrimitiveIndex();
+                uint k=(hit.CandidateInstanceID()+hit.CandidatePrimitiveIndex());
 #ifdef FAST_OVERLAY
                 // All overlay types pass accepts exactly when front-facing.
                 if(k<cursor-1 || !hit.CandidateTriangleFrontFace())continue;
