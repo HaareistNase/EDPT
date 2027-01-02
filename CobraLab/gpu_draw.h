@@ -5,6 +5,13 @@
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
 #include "feed_generated/foot.h"
+#include "feed_generated/trace1.h"
+#include "feed_generated/trace2.h"
+#include "feed_generated/trace3.h"
+#include "feed_generated/trace4.h"
+#include "feed_generated/trace5.h"
+#include "feed_generated/trace6.h"
+#include "feed_generated/trace7.h"
 #endif
 namespace feed {
 
@@ -23,7 +30,7 @@ struct Renderer {
  ComPtr<ID3D12Device5> device;
  ComPtr<ID3D12Resource> positions,blas,tlas,scratch,instance,hdr;
  ComPtr<ID3D12RootSignature> root;
- ComPtr<ID3D12PipelineState> pipeline,footPipeline;
+ ComPtr<ID3D12PipelineState> pipeline,footPipeline,probe[7];
  ID3D12PipelineState* pipelineFor(UINT layers) const noexcept {
   // Runtime::trace assigns bit 8 from the current on-foot state.
   return (layers & 256u) && footPipeline ? footPipeline.Get() : pipeline.Get();
@@ -41,7 +48,7 @@ struct Renderer {
   GPU(device->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&b,state,nullptr,IID_PPV_ARGS(&result)));
   return result;
  }
- void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Shared& headBefore,Shared& headAfter,Lighting& lights,bool lit,TriangleMaterials& tri){
+ void init(ID3D12Device5* d,Stream& stream,Shared& albedo,Shared& hud,Shared& preFlare,Shared& glare,Shared& sky,Shared& cones,Shared& planet,Shared& headBefore,Shared& headAfter,Shared& ridge,Lighting& lights,bool lit,TriangleMaterials& tri){
   dispatchWidth=(frameWidth+7)/8;dispatchHeight=(frameHeight+7)/8;
   device=d;maxVertices=stream.capacity/3*3;
   const auto geometryDesc=stream.geometry.resource->GetDesc();
@@ -87,7 +94,7 @@ struct Renderer {
   bottom.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
   top.ScratchAccelerationStructureData=bottom.ScratchAccelerationStructureData+bottomBytes;
   D3D12_HEAP_PROPERTIES h{};h.Type=D3D12_HEAP_TYPE_DEFAULT;
-  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,18,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,19,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
   GPU(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
   // stationShader (LIT) does not reference t12. Preserve its descriptor slot.
   auto cpu=heap->GetCPUDescriptorHandleForHeapStart();
@@ -104,8 +111,9 @@ struct Renderer {
    d->CreateShaderResourceView(planet.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(headBefore.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(headAfter.resource.Get(),nullptr,cpu);cpu.ptr+=step;
+   d->CreateShaderResourceView(ridge.resource.Get(),nullptr,cpu);cpu.ptr+=step;
   }else throw std::logic_error("full scene required");
-  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,15,0,12}};
+  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,7,15,0,12}};
   D3D12_ROOT_PARAMETER params[4]{};
   params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
   params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={4,ranges};
@@ -136,6 +144,13 @@ struct Renderer {
   if(SUCCEEDED(d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1,&caps,sizeof(caps))) && caps.WaveOps){
    pd.CS={footShader,sizeof(footShader)};
    if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&footPipeline))))footPipeline.Reset();
+   pd.CS={trace1Shader,sizeof(trace1Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[0]))))probe[0].Reset();
+   pd.CS={trace2Shader,sizeof(trace2Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[1]))))probe[1].Reset();
+   pd.CS={trace3Shader,sizeof(trace3Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[2]))))probe[2].Reset();
+   pd.CS={trace4Shader,sizeof(trace4Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[3]))))probe[3].Reset();
+   pd.CS={trace5Shader,sizeof(trace5Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[4]))))probe[4].Reset();
+   pd.CS={trace6Shader,sizeof(trace6Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[5]))))probe[5].Reset();
+   pd.CS={trace7Shader,sizeof(trace7Shader)}; if(FAILED(d->CreateComputePipelineState(&pd,IID_PPV_ARGS(&probe[6]))))probe[6].Reset();
   }
 #endif
  }
@@ -184,9 +199,38 @@ struct Renderer {
   l->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart());
   l->SetComputeRootShaderResourceView(2,positions->GetGPUVirtualAddress());
   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  auto& capture=frames.slot[frames.current];
+  bool check=false;
+  if(capture.pending){
+   // RGB budgets 1/4096, 1/1024, 1/256, distance-weighted 1/256,
+   // second blocker, wave blocker, budget + second blocker, reference.
+   UINT i=(frames.capacity-1-frames.remaining)%8;
+   auto* test=i<7?probe[i].Get():pipelineFor(layers);
+   if(test && (layers&256u) && footPipeline){
+    capture.row.mode=i+1;
+    // Slot zero owns the readback pair. Stride 9 cycles through all 8 tests.
+    check=frames.pair && frames.current==0 && (frames.capacity-1-frames.remaining)%9<3;
+    if(check)capture.row.diff=-2;
+    l->SetPipelineState(test);
+    l->Dispatch(dispatchWidth,dispatchHeight,1);
+    fence.UAV.pResource=hdr.Get();l->ResourceBarrier(1,&fence);
+    l->SetPipelineState(pipelineFor(layers));
+   }
+   frames.stamp(l,3);
+   if(check){
+    transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    frames.snapshot(l,hdr.Get(),0);
+    transition(hdr.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+   }
+  }
   l->Dispatch(dispatchWidth,dispatchHeight,1);
   transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
-  frames.stamp(l,3);
+  frames.stamp(l,4);
+  if(check){
+   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE);
+   frames.snapshot(l,hdr.Get(),1);
+   transition(hdr.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_COMMON);
+  }
   transition(positions.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
  }
 };

@@ -8,6 +8,7 @@
 #include "gpu_grid.h"
 #include "planet.h"
 #include "cockpit_ao.h"
+#include "ao_times.h"
 #include "feed_generated/aaVS.h"
 #include "feed_generated/aaPS.h"
 namespace feed {
@@ -22,15 +23,19 @@ struct Runtime {
  Shared traced;
  bool aa=false,filterPass=false,filtered=false;
  CockpitAO cockpit;
- bool cockpitApplied=false;
+ AOTimes aoTimes;
+ bool cockpitApplied=false,wideApplied=false;
  void shadeCockpit(ID3D11Texture2D* ds){
   if(!cockpit.enabled||!full||!grid.count||!ds||cockpitApplied||
-     !cockpit.prepare(ds,lights.maps[1].texture.Get()))return;
+     !cockpit.prepare(ds,lights.maps[1].texture.Get(),ridge.texture.Get()))return;
   ComPtr<ID3DDeviceContextState> saved;
   filterPass=true;
   c->SwapDeviceContextState(isolated.Get(),&saved);
   c->ClearState();
-  cockpit.draw(c.Get(),aaVS.Get(),viewportCB.Get(),grid.view.Get(),frameWidth,frameHeight);
+  wideApplied=cockpit.mode==2;
+  auto* timer=aoTimes.begin(c.Get(),cockpit.mode,onFoot);
+  cockpit.draw(c.Get(),aaVS.Get(),viewportCB.Get(),grid.view.Get(),frameWidth,frameHeight,wideApplied);
+  if(timer)timer->end(c.Get());
   c->ClearState();
   c->SwapDeviceContextState(saved.Get(),nullptr);
   filterPass=false;cockpitApplied=true;
@@ -38,7 +43,7 @@ struct Runtime {
  ComPtr<ID3D11VertexShader> aaVS;
  ComPtr<ID3D11PixelShader> aaPS;
  ComPtr<ID3D11ShaderResourceView> aaInput;
- Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter;
+ Shared albedo,hud,preFlare,glare,sky,cones,headBefore,headAfter,ridge;
  unsigned lightBits=48;
  bool onFoot=false,hasHeadlight=false,hasEnvironment=false;
  ComPtr<ID3D11RenderTargetView> coneTarget;
@@ -93,6 +98,7 @@ struct Runtime {
    cones.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
    GPU(a->CreateRenderTargetView(cones.texture.Get(),nullptr,&coneTarget));
    headBefore.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
+   ridge.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R8_UNORM,D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET);
    headAfter.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
    preFlare.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
    glare.init(a,d,frameWidth,frameHeight,DXGI_FORMAT_R11G11B10_FLOAT,D3D11_BIND_SHADER_RESOURCE);
@@ -113,7 +119,7 @@ struct Runtime {
   GPU(a->CreateVertexShader(edgeVS,sizeof(edgeVS),nullptr,&aaVS));
   GPU(a->CreatePixelShader(edgePS,sizeof(edgePS),nullptr,&aaPS));
   GPU(a->CreateShaderResourceView(traced.texture.Get(),nullptr,&aaInput));
-  renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,headBefore,headAfter,lights,full,tri);
+  renderer.init(d,stream,albedo,hud,preFlare,glare,sky,cones,planet.layer,headBefore,headAfter,ridge,lights,full,tri);
   for(auto& x:commands){
    GPU(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&x.alloc)));
    GPU(d->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,x.alloc.Get(),nullptr,IID_PPV_ARGS(&x.list)));
@@ -138,7 +144,7 @@ struct Runtime {
  void begin(){
   if(active)throw std::logic_error("duplicate begin");
   // trace() already queued the wait before copying HDR on this same context.
-  cockpitApplied=false;hasEnvironment=hasHeadlight=hasCones=hasFlare=false;planet.begin();
+  wideApplied=cockpitApplied=false;hasEnvironment=hasHeadlight=hasCones=hasFlare=false;planet.begin();
   tri.begin();
   grid.failure=nullptr;grid.failedBatch=0;grid.spots=grid.points=grid.tubes=grid.count=0;stream.count=0;panels.begin();materials=false;active=true;
  }
@@ -244,7 +250,7 @@ struct Runtime {
   const bool ground=planet.terrainReady&&planet.ready;
   // Keep the existing terrain bounce path for ships above resolved ground.
   if(ground&&!onFoot)hasEnvironment=false;
-  RecordJob job{*this,UINT(onFoot)<<8|UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|UINT(hasEnvironment)<<7|lightBits};
+  RecordJob job{*this,UINT(cockpitApplied)<<9|UINT(onFoot)<<8|UINT(ground)<<6|UINT(hasFlare)|UINT(hasCones)<<1|UINT(planet.ready)<<2|UINT(hasHeadlight)<<3|UINT(hasEnvironment)<<7|lightBits};
   // The retired sample is a scheduling hint only. Never reuse from it.
 
   const bool eligible=stream.checked&&stream.count==reusableVertices;

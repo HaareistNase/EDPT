@@ -9,6 +9,14 @@ Texture2D<float3> beforeFlare : register(t15);
 Texture2D<float3> afterFlare : register(t16);
 cbuffer LayerFlags : register(b0) { uint activeLayers;  };
 Texture2D<float3> headBefore:register(t19);
+Texture2D<float> cockpitRidge:register(t21);
+float ridgeAt(uint2 p){
+    [branch] if(activeLayers&512u)return cockpitRidge[p];
+    return 0;
+}
+float specVisibility(float ao,float ridge){
+    return ao+.5*ridge*ao*(1-ao);
+}
 Texture2D<float3> headAfter:register(t20);
 Texture2D<float4> planetHDR : register(t18);
 Texture2D<float3> cones : register(t17);
@@ -277,7 +285,7 @@ void main(uint2 p : SV_DispatchThreadID) {
         [branch] if(nv>0 && weight>0 && R.z>0){
             uint flags=uint(round(255*base[p].w));
             float3 f0=((flags&64)&&!(flags&128))?mat.f0.xxx:mat.f0;
-            radiance+=weight*envResponse(f0,mat.roughness,nv)*
+            radiance+=(1-smoothstep(10,20,ray.TMax))*specVisibility(specular[p].w,ridgeAt(p))*envResponse(f0,mat.roughness,nv)*
                       reflectedTerrain(R,saturate(mat.roughness),focal,extent);
         }
 #endif
@@ -293,7 +301,7 @@ void main(uint2 p : SV_DispatchThreadID) {
 #ifndef ENV_SPECULAR
         radiance+=groundLight*saturate(mat.diffuse)*saturate(specular[p].w)*smoothstep(10,20,ray.TMax);
 #else
-        float fade=saturate(specular[p].w)*smoothstep(10,20,ray.TMax);
+        float fade=specVisibility(specular[p].w,ridgeAt(p))*smoothstep(10,20,ray.TMax);
         radiance+=groundLight*saturate(mat.diffuse)*fade;
         float3 V=-safeUnit(ray.Direction);
         float3 R=reflect(-V,N);

@@ -6,6 +6,7 @@
 #include "../CobraLab/gpu_startup.h"
 #include "../CobraLab/gpu_events.h"
 #include <dcomp.h>
+#include "settings_hud.h"
 namespace feed {
 #ifdef PRESENTER_TEST
 static bool testDocked=false;
@@ -63,16 +64,17 @@ thread_local std::unique_ptr<Output> output;
 thread_local MapRoute choice;
 thread_local bool held=true;
 thread_local feed::LightModes lightModes;
-thread_local bool aaEnabled=true,aaHeld=false;
-thread_local bool cockpitAO=false,aoHeld=false;
-thread_local bool showStatus=false,statusHeld=false;
+thread_local bool aaEnabled=true;
+thread_local unsigned cockpitAO=0;
+thread_local SettingsHud hud;
+thread_local bool showStatus=false;
 // Read once per presentation thread. Only a changed preference triggers disk I/O.
 struct Preferences {
  wchar_t path[MAX_PATH]{};
  unsigned saved=0;
  ULONGLONG retryAt=0;
  static unsigned current() noexcept {
-  return unsigned(aaEnabled)|(unsigned(lightModes.reduced)<<1)|(unsigned(showStatus)<<2)|(unsigned(cockpitAO)<<3)|(unsigned(lightModes.ambient)<<4);
+  return unsigned(aaEnabled)|(unsigned(lightModes.reduced)<<1)|(unsigned(showStatus)<<2)|(cockpitAO<<5)|(unsigned(lightModes.ambient)<<4);
  }
  Preferences() noexcept {
 #ifdef PRESENTER_TEST
@@ -91,7 +93,8 @@ struct Preferences {
   aaEnabled=read(L"AntiAliasing",true);
   lightModes.reduced=read(L"ReducedShadows",true);
   showStatus=read(L"StatusBars",false);
-  cockpitAO=read(L"CockpitAO",false);
+  cockpitAO=GetPrivateProfileIntW(L"Display",L"CockpitAO",0,path);
+  if(cockpitAO>2)cockpitAO=0;
   lightModes.ambient=read(L"AmbientLight",true);
   saved=current();
  }
@@ -131,22 +134,12 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   result=S_OK;
   if(FAILED(source->GetDesc(&sc))||!sc.OutputWindow)return !choice.manualDX11;
   static thread_local Preferences prefs;
-  lightModes.update((GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
-                    (GetAsyncKeyState(VK_F8)&0x8000)!=0,(GetAsyncKeyState(VK_F10)&0x8000)!=0,
-                    GetForegroundWindow()==sc.OutputWindow);
-  bool aaKey=(GetAsyncKeyState(VK_F5)&0x8000)!=0;
-  if(aaKey&&!aaHeld&&(GetAsyncKeyState(VK_CONTROL)&0x8000)&&GetForegroundWindow()==sc.OutputWindow)aaEnabled=!aaEnabled;
-  aaHeld=aaKey;
-  bool aoKey=(GetAsyncKeyState(VK_F7)&0x8000)!=0;
-  if(aoKey&&!aoHeld&&(GetAsyncKeyState(VK_CONTROL)&0x8000)&&GetForegroundWindow()==sc.OutputWindow)cockpitAO=!cockpitAO;
-  aoHeld=aoKey;
-  bool statusDown=(GetAsyncKeyState(VK_F9)&0x8000)&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
-  if(statusDown&&!statusHeld&&GetForegroundWindow()==sc.OutputWindow)showStatus=!showStatus;
-  statusHeld=statusDown;
+  bool menuToggle=hud.input(GetForegroundWindow()==sc.OutputWindow,aaEnabled,lightModes,cockpitAO,showStatus);
   prefs.saveChanges();
   bool f6=(GetAsyncKeyState(VK_F6)&0x8000)!=0;
   bool toggle=f6&&!held&&GetForegroundWindow()==sc.OutputWindow&&(GetAsyncKeyState(VK_CONTROL)&0x8000);
   held=f6;
+  toggle=toggle||menuToggle;
   result=S_OK;
   const bool map=navigationMapActive();
   const bool services=stationServicesActive();
@@ -159,7 +152,8 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
    bugReport(source,sc,sceneFixture(),native,map);
    if(!native&&output){
     auto& rt=sceneFixture()->r;
-    rt.renderer.frames.start(rt.queue.Get());
+    rt.renderer.frames.start(rt.queue.Get(),160,rt.renderer.hdr.Get());
+    rt.aoTimes.start(rt.c.Get());
    }
   }
   held11=key11;
@@ -173,7 +167,8 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
     return !native;
    }
   }
-  if(native)return false;
+  auto drawHud=[&](){hud.draw(source,!choice.manualDX11,native,aaEnabled,lightModes,cockpitAO,showStatus);};
+  if(native){drawHud();return false;}
   if(output&&(sc.BufferDesc.Width!=frameWidth||sc.BufferDesc.Height!=frameHeight))output.reset();
   if(!output){
    startScene(output,source,choice);
@@ -184,10 +179,13 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
   const bool filtered=route.r.filtered;route.r.aa=aaEnabled;
   const unsigned displayed=route.r.lightBits;
   route.r.lightBits=lightModes.bits();
+  route.r.aoTimes.poll(route.r.c.Get(),route.r.cockpit.mode,route.r.onFoot);
   route.r.onFoot=!services && footActive();
   route.r.panels.sideFocus=!services&&!route.r.onFoot&&sideActive();
   route.r.panels.shipView=!services&&!route.r.onFoot&&cockpitActive();
-  route.r.cockpit.enabled=cockpitAO&&route.r.panels.shipView;
+  route.r.cockpit.mode=cockpitAO;
+  route.r.cockpit.enabled=!services&&(cockpitAO==2||(cockpitAO==1&&route.r.panels.shipView));
+
 
   ComPtr<ID3D11Texture2D> back;
   bool valid=route.state==Router::overlay && route.post.step==11 &&
@@ -208,6 +206,7 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
     if(route.r.cockpitApplied){
      const float gold[4]={1,.8f,.1f,1};D3D11_RECT mark{96,12,108,20};
      route.r.c->ClearView(view.Get(),gold,&mark,1);
+     if(route.r.wideApplied){mark.left+=16;mark.right+=16;route.r.c->ClearView(view.Get(),gold,&mark,1);}
     }
    }
   }
@@ -223,6 +222,7 @@ bool scenePresent(IDXGISwapChain* source,UINT interval,UINT flags,HRESULT& resul
    route.compareNative=services;
   }
   if(!valid){output->active()->runtime.c->Flush();Sleep(1);return true;}
+  drawHud();
   // Let the observer present the verified result once on the game's swapchain.
   return false;
  }catch(...){output.reset();result=S_OK;

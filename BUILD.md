@@ -1,4 +1,4 @@
-# EDPT v0.59 bauen
+# EDPT v0.60 bauen
 
 Die folgenden Befehle gelten für die x64 Native Tools Command Prompt von Visual Studio 2022 mit C++ und Windows SDK. cl, link, cmake, nmake, git, fxc und dxc müssen verfügbar sein. RenderDoc mit renderdoc_app.h unter C:\Program Files\RenderDoc installieren oder INCLUDE ergänzen.
 
@@ -36,3 +36,5 @@ Für den Neustarttest verwende eine neue Testdatei. Beide Aufrufe müssen Exitco
     check_fullscreen.exe save
     check_fullscreen.exe load
     set "EDPT_TEST_INI="
+
+Der HUD-Test speichert das ausgelesene Menü als `hud.rgba` (444 × 382 Pixel). Für den AO-Neustarttest nach `save` und `load` mit derselben Test-INI nacheinander `check_fullscreen.exe ao1`, `ao2`, `ao0` und `load` ausführen.

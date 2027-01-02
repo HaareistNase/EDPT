@@ -7,7 +7,8 @@
 static bool reportKey=false,pressed=false,filterKey=false;
 static bool settingsKeys=false;
 bool testAOKey=false;
-SHORT testKey(int key){return testAOKey&&(key==VK_CONTROL||key==VK_F7)?SHORT(0x8000): settingsKeys&&(key==VK_CONTROL||key==VK_F5||key==VK_F8||key==VK_F9||key==VK_F10)?SHORT(0x8000): reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
+int menuKey=0;
+SHORT testKey(int key){if(menuKey&&key==menuKey)return SHORT(0x8000);return testAOKey&&(key==VK_CONTROL||key==VK_F7)?SHORT(0x8000): settingsKeys&&(key==VK_CONTROL||key==VK_F5||key==VK_F8||key==VK_F9||key==VK_F10)?SHORT(0x8000): reportKey&&(key==VK_CONTROL||key==VK_F11)?SHORT(0x8000):filterKey&&(key==VK_CONTROL||key==VK_F5)?SHORT(0x8000):pressed&&(key==VK_CONTROL||key==VK_F6)?SHORT(0x8000):0;}
 #define GetAsyncKeyState testKey
 #define GetForegroundWindow GetDesktopWindow
 #include "CobraLive/scene_output.cpp"
@@ -50,24 +51,62 @@ int main(int argc,char** argv){
   pressed=key;
   return scenePresent(&chain,1,0,hr)==suppressed&&SUCCEEDED(hr);
  };
+ auto tap=[&](int k,bool suppressed=false){
+  menuKey=k;
+  bool ok=expect(false,suppressed)&&expect(false,suppressed);
+  menuKey=0;
+  return expect(false,suppressed)&&ok;
+ };
+ auto menu=[&](bool suppressed=false){
+  filterKey=true;
+  bool ok=expect(false,suppressed)&&expect(false,suppressed);
+  filterKey=false;
+  return expect(false,suppressed)&&ok;
+ };
  if(argc==2){
   if(!expect(false,false))return 23;
   if(!strncmp(argv[1],"ao",2)){
-   const bool wasOn=argv[1][2]=='1';
+   const unsigned wasOn=argv[1][2]-'0';
    if(cockpitAO!=wasOn)return 39;
-   testAOKey=true;
-   if(!expect(false,false)||!expect(false,false)||cockpitAO==wasOn)return 40;
+   if(!menu()||!hud.open||!tap(VK_DOWN)||!tap(VK_DOWN)||!tap(VK_DOWN)||!tap(VK_RIGHT)||cockpitAO!=(wasOn+1)%3)return 40;
    return 0;
   }
   if(!strcmp(argv[1],"save")){
    if(!aaEnabled||!lightModes.reduced||showStatus||cockpitAO||!lightModes.ambient)return 24;
    settingsKeys=testAOKey=true;
+   if(!expect(false,false)||!aaEnabled||!lightModes.reduced||!lightModes.ambient||cockpitAO||showStatus)return 50;
+   settingsKeys=testAOKey=false;
+   if(!menu()||!hud.open)return 51;
+   for(int i=1;i<=5;i++)if(!tap(VK_DOWN)||!tap(VK_RETURN))return 52;
+   if(!menu()||hud.open)return 53;
    if(!expect(false,false)||!expect(false,false)||lightModes.ambient||!cockpitAO)return 25;
   }else if(lightModes.ambient||!cockpitAO||!choice.manualDX11)return 26;
   return aaEnabled||lightModes.reduced||!showStatus?27:0;
  }
  // Only verified frames should reach Present after selecting DX12.
- if(!expect(false,false)||!expect(true,true)||!sceneFixture())return 1;
+ if(!expect(false,false)||!menu()||!hud.open||!aaEnabled||hud.pixels.empty())return 49;
+ // Read the actual GPU backbuffer, including the menu.
+ {
+  ComPtr<ID3D11DeviceContext> ctx;chain.device->GetImmediateContext(&ctx);
+  D3D11_TEXTURE2D_DESC desc{};chain.back->GetDesc(&desc);
+  desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+  ComPtr<ID3D11Texture2D> staging;GPU(chain.device->CreateTexture2D(&desc,nullptr,&staging));
+  ctx->CopyResource(staging.Get(),chain.back.Get());D3D11_MAPPED_SUBRESOURCE read{};
+  GPU(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read));
+  FILE* f=nullptr;fopen_s(&f,"hud.rgba","wb");if(!f)return 54;
+  for(int y=0;y<hud.h;y++){
+   auto src=(BYTE*)read.pData+(y+(1080-hud.h)/2)*read.RowPitch+80*4;
+   if(memcmp(src,hud.pixels.data()+y*hud.w,hud.w*4))return 55;
+   fwrite(src,4,hud.w,f);
+  }
+  fclose(f);ctx->Unmap(staging.Get(),0);
+ }
+ if(!hud.paint(888,764,false,999,true,false,true,lightModes,2,true)||hud.pixels.size()!=888*764)return 56;
+ if(hud.input(false,aaEnabled,lightModes,cockpitAO,showStatus)||hud.open||!menu())return 57;
+ if(!tap(VK_UP)||hud.row!=5||!tap(VK_DOWN)||hud.row!=0)return 58;
+ menuKey=VK_RETURN;
+ if(!expect(false,true)||!sceneFixture()||choice.manualDX11)return 1;
+ menuKey=0;
  auto route=sceneFixture();
  for(UINT delay:{1u,3u,7u,7u,0u,1u,0u}){
   route->r.scheduleProbe(delay!=0);
@@ -76,9 +115,7 @@ int main(int argc,char** argv){
  if(frameWidth!=1920||frameHeight!=1080||route->compareNative)return 2;
  if(!expect(false,true)||route->compareNative)return 3;
  if(!route->r.aa||showStatus)return 22;
- filterKey=true;
- if(!expect(false,true)||route->r.aa||!expect(false,true)||route->r.aa)return 15;
- filterKey=false;
+ if(!tap(VK_DOWN,true)||!tap(VK_RETURN,true)||route->r.aa||!hud.open)return 15;
  if(!expect(false,true))return 16;
  route->r.filterPass=true;
  int forwarded=0;
@@ -107,13 +144,9 @@ int main(int argc,char** argv){
  if(!expect(false,true)||!expect(false,true))return 20;
  reportKey=false;
  if(!expect(false,true))return 21;
- testAOKey=true;
- if(cockpitAO||!expect(false,true)||!cockpitAO||!expect(false,true)||!cockpitAO)return 32;
- testAOKey=false;
- if(!expect(false,true))return 33;
- testAOKey=true;
- if(!expect(false,true)||cockpitAO)return 34;
- testAOKey=false;
+ if(!tap(VK_DOWN,true)||!tap(VK_DOWN,true)||!tap(VK_LEFT,true)||cockpitAO!=2)return 32;
+ if(!tap(VK_RIGHT,true)||cockpitAO!=0)return 34;
+ if(!tap(VK_UP,true)||!tap(VK_UP,true)||hud.row!=1)return 35;
  testDocked=true;
  route->reject();
  if(!expect(false,false)||route->compareNative||choice.manualDX11)return 28;
@@ -138,9 +171,10 @@ int main(int argc,char** argv){
  }
  testCockpit=false;
  if(!expect(false,true)||route->r.aa||route->r.panels.cockpitHud())return 9;
- filterKey=true;
- if(!expect(false,true)||!route->r.aa)return 18;
- filterKey=false;
+ if(!tap(VK_RIGHT,true)||!route->r.aa)return 18;
+ route->state=Router::overlay;route->post.step=11;route->post.last=chain.back;
+ if(!expect(false,false)||hud.last&16||!hud.open)return 59;
+ if(!menu(true)||hud.open)return 60;
  route->state=Router::overlay;route->post.step=11;route->post.last=chain.back;
  if(!expect(false,false)||!expect(true,false)||!route->compareNative)return 4;
  sceneStop(&chain);

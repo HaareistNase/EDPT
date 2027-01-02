@@ -24,7 +24,9 @@ float3 reflectance(Material m,float3 N,float3 V,float3 L,uint flags,float ao,flo
     float G=rcp((nv*(2-a)+a)*(nl*(2-a)+a));
     float3 f0=((flags&64)&&!(flags&128))?m.f0.xxx:m.f0;
     float3 F=lerp(f0,1,pow(saturate(1-abs(dot(L,H))),5));
-    return nl*((flags&128)?1:ao)*(m.diffuse*.318309886+D*G*F*specGain);
+    float diffuseAO=(flags&128)?1:ao;
+    float glossAO=specVisibility(diffuseAO,float(flags>>8)/255.);
+    return nl*(diffuseAO*m.diffuse*.318309886+glossAO*D*G*F*specGain);
 }
 bool blocker(float3 origin,float3 dir,float nearT,float farT,uint self,uint2 p,out uint kHit){
     RayDesc shadow={origin,nearT,dir,farT};
@@ -256,6 +258,8 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     if(dot(face,V)<0)face=-face;
     float3 N=shadingNormal(p,face);
     uint flags=uint(round(255*base[p].w));
+    // Low byte remains the original material flags.
+    flags|=uint(round(255*ridgeAt(p)))<<8;
     float ao=specular[p].w;
     float4 sun=lampAt(0);
     float3 direct=0,local=0;
@@ -285,11 +289,11 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
             float3 tangent=axis-face*dot(axis,face);
             float3 o=origin+radius*tangent,dir=safeUnit(L+side);
 
-            [branch] if(lastBlock!=0xffffffff){
+    [branch] if(lastBlock!=0xffffffff){
                 if(coversRay(o,dir,bias,lastBlock))continue;
             }
 
-            if(!blocker(o,dir,bias,1e7,solid,p,lastBlock)){
+    if(!blocker(o,dir,bias,1e7,solid,p,lastBlock)){
                 openAxis=axis;
                 lit+=1;
             }
@@ -325,6 +329,12 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
     uint total=scan?portal.z:(hiIDs.w&65535);
     uint block=(z*5+(cellXY.y>>4))*8+(cellXY.x>>4);
     uint lastLocal=0xffffffff;
+#if LIGHT_TEST == 5 || LIGHT_TEST == 7
+    uint olderLocal=0xffffffff;
+#endif
+#if LIGHT_TEST >= 1 && LIGHT_TEST <= 4 || LIGHT_TEST == 7
+    float3 skipped=0;
+#endif
     uint4 ids=cellAt(tile);
     [loop]for(uint n=0;n<total;n++){
             if(n==8)ids=hiIDs;
@@ -391,6 +401,24 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
             float fall=1-u*u;
             float3 proposed=local+col.rgb*(angular*exposure*fall*fall/d2)*reflectance(m,N,V,safeUnit(d),flags,ao,specGain);
             [branch] if(all(asuint(proposed)==asuint(local)))continue;
+#if LIGHT_TEST >= 1 && LIGHT_TEST <= 4 || LIGHT_TEST == 7
+            // Bound total omitted RGB per pixel, including the specular response.
+            // Never assume a weak light is unshadowed.
+            float3 nextSkipped=skipped+abs(proposed-local);
+#if LIGHT_TEST == 1
+            float3 limit=abs(local)/4096.;
+#elif LIGHT_TEST == 2 || LIGHT_TEST == 7
+            float3 limit=abs(local)/1024.;
+#elif LIGHT_TEST == 3
+            float3 limit=abs(local)/256.;
+#else
+            float3 limit=abs(local)*smoothstep(4.,12.,sqrt(d2))/256.;
+#endif
+            [branch] if(all(nextSkipped<=limit)){
+                skipped=nextSkipped;
+                continue;
+            }
+#endif
 #endif
             // Stop at the spot's inner cutoff to exclude its own housing.
             // The attenuation radius alone can be much smaller than the fixture.
@@ -405,23 +433,33 @@ float3 illuminate(Material m,uint2 p,RayDesc ray,uint solid,out float visibility
                 [branch] if(endT>bias){
                     float3 dir=safeUnit(delta);
 
-                    [branch] if(lastLocal!=0xffffffff)if(coversRay(origin,dir,bias,lastLocal,endT))continue;
+    [branch] if(lastLocal!=0xffffffff)if(coversRay(origin,dir,bias,lastLocal,endT))continue;
 
 
 #ifdef FOOT_SHADOWS
-                    bool first=(p.x&1)==0;
-                    bool shadowed=false;
-                    [branch] if(first)shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);
-                    uint candidate=neighborID(first?lastLocal:0xffffffff,p);
-                    [branch] if(!first){
-                        [branch] if(neighborBlocks(candidate,solid,origin,dir,bias,endT)){
-                            lastLocal=candidate;
-                            shadowed=true;
-                        }else shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);
-                    }
-                    if(shadowed)continue;
+#if LIGHT_TEST == 5 || LIGHT_TEST == 7
+    // Re-test a second opaque triangle against this exact light segment.
+    [branch] if(neighborBlocks(olderLocal,solid,origin,dir,bias,endT))continue;
+    if(lastLocal!=0xffffffff)olderLocal=lastLocal;
+#endif
+#if LIGHT_TEST == 6
+    // The wave's first active lane supplies a candidate, never a visibility bit.
+    uint peerHit=WaveReadLaneFirst(lastLocal);
+    [branch] if(peerHit!=lastLocal && neighborBlocks(peerHit,solid,origin,dir,bias,endT))continue;
+#endif
+    bool first=(p.x&1)==0;
+    bool shadowed=false;
+    [branch] if(first)shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);
+    uint candidate=neighborID(first?lastLocal:0xffffffff,p);
+    [branch] if(!first){
+        [branch] if(neighborBlocks(candidate,solid,origin,dir,bias,endT)){
+            lastLocal=candidate;
+            shadowed=true;
+        }else shadowed=blocker(origin,dir,bias,endT,solid,p,lastLocal);
+    }
+    if(shadowed)continue;
 #else
-                    if(blocker(origin,dir,bias,endT,solid,p,lastLocal))continue;
+    if(blocker(origin,dir,bias,endT,solid,p,lastLocal))continue;
 #endif
 
                 }
