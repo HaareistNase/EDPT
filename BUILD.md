@@ -1,8 +1,16 @@
-# EDPT v0.62 bauen
+# EDPT v0.63 bauen
 
 Die folgenden Befehle gelten für die x64 Native Tools Command Prompt von Visual Studio 2022 mit C++ und Windows SDK. cl, link, cmake, nmake, git, fxc und dxc müssen verfügbar sein. RenderDoc mit renderdoc_app.h unter C:\Program Files\RenderDoc installieren oder INCLUDE ergänzen.
 
 ## Abhängigkeiten
+
+Das NVIDIA DLSS SDK neben das Repository legen. Für die untenstehenden separaten Testbefehle ebenfalls die SDK-Pfade setzen.
+
+    git clone https://github.com/NVIDIA/DLSS.git ..\NVIDIA_DLSS
+    git -C ..\NVIDIA_DLSS checkout 9981c6350dc58c0ce21f024fd65e31e851c31689
+    set "INCLUDE=%CD%\..\NVIDIA_DLSS\include;%INCLUDE%"
+    set "LIB=%CD%\..\NVIDIA_DLSS\lib\Windows_x86_64\x64;%LIB%"
+
 
 Im EDPT-Quellordner starten. EDPE_ROOT auf einen neuen externen Ordner setzen. Die EDPE-Abhängigkeiten einschließlich ImGui und ffx-dx11 gemäß [EDPE](https://github.com/filispeen/EDPE) bereitstellen. Der Patch passt die Erfassung des Eingabelayouts und die bedingte NVIDIA-Integration an.
 

@@ -1,6 +1,11 @@
 #include "d3d11_proxy.h"
 #ifdef COBRA_FEED_OFFLINE
 #include "scene_output.h"
+#include "reflex_scene.h"
+bool nvidiaReflex() noexcept;
+#define EDPT_FG_BRIDGE_ONLY
+#include "../../CobraLab/nv_fg.h"
+#undef EDPT_FG_BRIDGE_ONLY
 #endif
 #include "d3d11_flip_model.h"
 #include "config.h"
@@ -747,7 +752,29 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
     }
 #ifdef COBRA_FEED_OFFLINE
     if(fgConfigured)feed::sceneStop(swap_chain);
+    auto interpolatePresent = [&]() -> HRESULT {
+        ScopedFlipOmRestore state;
+        state.capture(swap_chain);
+        const HRESULT hr=callOriginalPresent(resolvePresentFlags(flags,nullptr)|DXGI_PRESENT_DO_NOT_WAIT);
+        state.restoreAndRelease();
+        return hr;
+    };
+    const auto previousSlot=feed::nvPresentSlot;
+    feed::nvPresentSlot={};
+    if(!fgConfigured && !sync_interval && !(flags & ~DXGI_PRESENT_ALLOW_TEARING) &&
+       !tbl->needsResizeAfterFullscreen && (!is_present1 || (present_params &&
+       !present_params->DirtyRectsCount && !present_params->pScrollRect && !present_params->pScrollOffset))){
+        feed::nvPresentSlot={swap_chain,&interpolatePresent,[](void* p)->HRESULT {
+            return (*static_cast<decltype(interpolatePresent)*>(p))();
+        }};
+    }
+    const bool savedDepth=feed::reflexSceneDepth;
+    feed::reflexSceneDepth=false;
+    feed::startupSceneReady=censusPacing.hasPrimarySceneDepth && !censusPacing.isLoadingHologram && !censusPacing.isPauseOrModalMenu;
     const bool scenePresented=!fgConfigured&&feed::scenePresent(swap_chain,sync_interval,flags,fgPresentHr);
+    const bool rendererDepth=feed::reflexSceneDepth && !scenePresented && !fgConfigured;
+    feed::reflexSceneDepth=savedDepth;
+    feed::nvPresentSlot=previousSlot;
     if(!scenePresented)
 #endif
     fgRt.onPresent(swap_chain, sync_interval, flags, &presentedViaFgProxy, false, &fgPresentHr, loadingPreStandDown);
@@ -779,6 +806,9 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
         }
 
         edpe::LatencyManager::instance().onPrePresent(false, (flags & DXGI_PRESENT_TEST) != 0);
+#ifdef COBRA_FEED_OFFLINE
+        if(feed::fgLog.sample.start)feed::fgLog.sample.real=feed::FGLog::now();
+#endif
         result = callOriginalPresent(presentFlags);
         if (result == DXGI_ERROR_INVALID_CALL &&
             presentFlags != flags &&
@@ -811,6 +841,13 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
             omRestore.releaseAll();
         }
     }
+#ifdef COBRA_FEED_OFFLINE
+    if(!fgConfigured){
+     auto& a=feed::fgLog.sample;
+     if(a.real){a.realMs=feed::FGLog::elapsed(a.real);a.original=result==S_OK;}
+     feed::fgLog.finish(swap_chain);
+    }
+#endif
     edpe::setLastD3D11HResult(result);
     ContextCensusAfterPresent(swap_chain, flags);
 
@@ -858,6 +895,18 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
     pCtx.fgMultiplier = (fgTelNow.presentedFramesThisCycle > 0) ? fgTelNow.presentedFramesThisCycle : 1u;
     pCtx.dynamicMfg = cfg.frameGenDynamicMfg;
     pCtx.requestedLatencyMode = cfg.latencyMode;
+#ifdef COBRA_FEED_OFFLINE
+    const bool reflexRequest=::nvidiaReflex();
+    if(reflexRequest &&
+       edpe::LatencyManager::instance().backendKind()==edpe::LatencyBackendKind::NvidiaReflexD3D11){
+        if(!pCtx.requestedLatencyMode)pCtx.requestedLatencyMode=1;
+        // The feed owns the OM binds and returns before EDPE's MRT census.
+        // Accept its verified primary depth for this real frame only. Keep
+        // all menu, loading, occlusion and low-FPS checks in LatencyManager.
+        if(rendererDepth && !presentedViaFgProxy && result==S_OK)
+            pCtx.hasPrimarySceneDepth=true;
+    }
+#endif
     pCtx.vendorBackendAvailable = edpe::LatencyManager::instance().isBackendAvailable();
     pCtx.fgAntiLag2Dx12Available = fgTelNow.amdAntiLag2Dx12Available;
     pCtx.manualGameFpsLimit = cfg.gameFpsLimit;
@@ -866,6 +915,15 @@ HRESULT observedPresentCommon(IDXGISwapChain* swap_chain, UINT sync_interval, UI
     pCtx.waitableSwapChainActive = (tbl->waitableEnabled && tbl->waitable.isActive() && !isExclusiveFsNow);
     pCtx.displayRefreshHz = refreshHz;
     const auto pDec = edpe::LatencyManager::instance().onPostPresent(pCtx, frameDeltaMs);
+#ifdef COBRA_FEED_OFFLINE
+    if(!pCtx.isPresentTest){
+        feed::reflexPacing={true,reflexRequest,censusPacing.hasPrimarySceneDepth,rendererDepth,
+            pCtx.hasPrimarySceneDepth,pCtx.isEliteProcess,pCtx.standDownOnLoading,
+            pCtx.isPauseOrModalMenu,pCtx.isLoadingHologram,pCtx.isOccluded,
+            edpe::LatencyManager::instance().isWatchdogTriggered(),presentedViaFgProxy,
+            pDec.standDown,pDec.runVendorSleep,pCtx.requestedLatencyMode,int(pDec.owner)};
+    }
+#endif
     if (pDec.runWaitableSwapChainWait && tbl->waitableEnabled) {
         bool justDisabled = false;
         tbl->waitable.waitIfAllowed(true, (flags & DXGI_PRESENT_TEST) != 0, isExclusiveFsNow, &justDisabled);

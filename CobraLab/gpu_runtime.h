@@ -4,6 +4,7 @@
 #include <exception>
 #include "triangle_material.h"
 #include "gpu_draw.h"
+#include "nv_fg.h"
 #include "gpu_panels.h"
 #include "gpu_grid.h"
 #include "planet.h"
@@ -50,6 +51,9 @@ struct Runtime {
  Lighting lights;
  TriangleMaterials tri;
  Renderer renderer;
+ NvFG fg;
+ IDXGISwapChain* fgChain=nullptr; // borrowed from Output
+ bool allowFG=false;
  Panels panels;
  PlanetLayer planet;
  bool hasCones=false,hasFlare=false;
@@ -170,7 +174,7 @@ struct Runtime {
   // The scene is still bound as an RTV at the first panel, as an SRV at Bloom.
   ComPtr<ID3DDeviceContextState> saved;
   ComPtr<ID3D11RenderTargetView> target;
-  if(aa){
+  if(aa&&!renderer.nv.running){
    ComPtr<ID3D11Device> device;scene->GetDevice(&device);
    D3D11_RENDER_TARGET_VIEW_DESC desc{};
    desc.Format=DXGI_FORMAT_R11G11B10_FLOAT;desc.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
@@ -219,6 +223,10 @@ struct Runtime {
   }
   static void CALLBACK invoke(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK) noexcept {
    auto& self=*static_cast<RecordJob*>(context);
+   // These values are thread local in gpu_feed.h. An arbitrary pool
+   // thread otherwise starts with the default 3840 x 2160 dimensions.
+   const auto desc=self.rt.renderer.hdr->GetDesc();
+   frameWidth=UINT(desc.Width);frameHeight=desc.Height;
    try{self.record();}catch(...){self.failure=std::current_exception();}
   }
   void replaceWithReuse(bool all=true){
@@ -245,6 +253,18 @@ struct Runtime {
   ~RecordJob(){wait();}
  };
  void trace(ID3D11Texture2D* scene,bool beforeHud=false){
+  auto& nv=renderer.nv;
+  if(nv.selection){
+   const UINT m=nvidiaMode();
+   const bool rr=nvidiaRR();
+   const UINT key=(m||rr||nvidiaFG())?((m?m:1)|(rr?8u:0u)):0;
+   if(key!=nv.selection){
+    // Retire old descriptor users before releasing their NGX handles.
+    c->Flush();drain();
+    std::destroy_at(&fg);std::construct_at(&fg);
+    std::destroy_at(&nv);std::construct_at(&nv);
+   }
+  }
   if(!active||!stream.count||(full&&(!materials||(beforeHud?(!panels.effects||hasFlare):panels.next!=4))))throw std::logic_error("incomplete frame");
   ComPtr<ID3DDeviceContextState> prev;
   c->SwapDeviceContextState(isolated.Get(),&prev);
@@ -273,7 +293,10 @@ struct Runtime {
   const bool compare=eligible&&!comparisonDelay&&!pendingVertices;
   reusableVertices=0;
   if(comparisonDelay)--comparisonDelay;
-  job.start();
+  // A speculative command list may be discarded after geometry comparison.
+  // Never advance NGX history on a discarded list.
+  bool defer=compare&&(nvidiaMode()||nvidiaRR()||nvidiaFG());
+  if(!defer)job.start();
   if(full)grid.publish(c.Get(),(lightBits&32)!=0&&!hasEnvironment);
   if(full&&!beforeHud)panels.publish(c.Get());
   ID3D11ShaderResourceView* lens=full&&grid.count?grid.view.Get():nullptr;
@@ -285,12 +308,12 @@ struct Runtime {
   c->CSSetShaderResources(11,1,&lens);
   c->SwapDeviceContextState(prev.Get(),nullptr);
   GPU(c->Signal(sync.first.Get(),done+1));c->Flush();
-  job.join();
+  if(!defer)job.join();
   // Only a successful Map of this submission can elide BLAS and TLAS.
   if(compare){
    UINT dirty=~0u;
    if(stream.identical(c.Get(),dirty,stable)){
-    job.replaceWithReuse();
+    if(defer)job.reuse=true;else job.replaceWithReuse();
     stable=true;scheduleProbe(false);
    }else{
     stable=false;
@@ -303,13 +326,14 @@ struct Runtime {
      // If every active BLAS changed the recorded full rebuild is already correct.
      const UINT blocks=(stream.count+Renderer::block-1)/Renderer::block;
      if(!std::all_of(renderer.dirty,renderer.dirty+blocks,[](bool changed){return changed;}))
-      job.replaceWithReuse(false);
+      {if(defer)job.partial=true;else job.replaceWithReuse(false);}
      stable=true;scheduleProbe(false);
     }else scheduleProbe(true);
    }
    if(dirty!=~0u){currentRows=int(dirty);witness=stream.witness;bins=stream.dirtyBins;}
   }
-   auto& times=renderer.frames;
+  if(defer)job.join();
+  auto& times=renderer.frames;
   auto& l=commands[times.current].list;
   auto& sample=times.slot[times.current];
   if(sample.pending){
@@ -320,7 +344,16 @@ struct Runtime {
   }
   GPU(queue->Wait(sync.second.Get(),done+1));
   ID3D12CommandList* list=l.Get();queue->ExecuteCommandLists(1,&list);
+  // Finish reading shared HDR before releasing it to the native post chain.
+  if(allowFG&&fgChain&&nv.running){
+   filterPass=true;
+   fg.submit(fgChain,c.Get(),queue.Get(),nv.tex[1].Get(),nv.tex[2].Get(),
+             nv.reset,1870.615f*frameHeight/2160.f,traced.resource.Get());
+   filterPass=false;
+  }
   GPU(queue->Signal(sync.second.Get(),done+2));done+=2;active=false;
+  // Native post processing waits only for the scene, never for interpolation.
+  fg.dispatch(queue.Get());
   times.slot[times.current].ready=done;
   reusableVertices=stream.count;
   // The next producer signal follows this copy on the immediate context.

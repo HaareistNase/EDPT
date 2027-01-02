@@ -1,10 +1,14 @@
 @echo off
 setlocal
+set "INCLUDE=%~dp0..\NVIDIA_DLSS\include;%INCLUDE%"
+set "LIB=%~dp0..\NVIDIA_DLSS\lib\Windows_x86_64\x64;%LIB%"
 cd /d "%~dp0"
 if not defined EDPE_ROOT exit /b 2
 if not exist "%EDPE_ROOT%\build\EDPE_CORE.lib" exit /b 3
 cd CobraLab || exit /b 1
 if not exist feed_generated mkdir feed_generated
+fxc /nologo /T cs_5_0 /E encode /Fh feed_generated\fgencode.h /Vn fgEncode early_fg.hlsl || exit /b 1
+fxc /nologo /T cs_5_0 /E restore /Fh feed_generated\fgrestore.h /Vn fgRestore early_fg.hlsl || exit /b 1
 fxc /nologo /T ps_5_0 /E horizon /Fh feed_generated\cockpitAO.h /Vn cockpitShader cockpit_ao.hlsl || exit /b 1
 fxc /nologo /D WIDE_AO=1 /T ps_5_0 /E horizon /Fh feed_generated\wideAO.h /Vn wideShader cockpit_ao.hlsl || exit /b 1
 fxc /nologo /T vs_5_0 /E fullscreen /Fh feed_generated\aaVS.h /Vn edgeVS aa.hlsl || exit /b 1
@@ -14,6 +18,9 @@ fxc /nologo /T cs_5_0 /E groundLight /Fh feed_generated\ground.h /Vn groundShade
 fxc /nologo /T cs_5_0 /E retain /Fh feed_generated\retain.h /Vn retainShader terrain.hlsl || exit /b 1
 fxc /nologo /T cs_5_0 /E terrain /Fh feed_generated\terrain.h /Vn terrainShader terrain.hlsl || exit /b 1
 dxc -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\station.h -Vn stationShader || exit /b 1
+dxc -DNV_TRACE -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\nv.h -Vn nvShader || exit /b 1
+dxc -DNV_TRACE -DFOOT_SHADOWS -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\nvfoot.h -Vn nvFootShader || exit /b 1
+dxc -T cs_6_5 -E flow nv_flow.hlsl -Fh feed_generated\nvflow.h -Vn nvFlowShader || exit /b 1
 dxc -DFOOT_SHADOWS -DLIT -DENV_SPECULAR -DFAST_OVERLAY -DFAST_SHADOW -T cs_6_5 -E main gpu_draw.hlsl -Fh feed_generated\foot.h -Vn footShader || exit /b 1
 fxc /nologo /D CHECK_XYZ=1 /T cs_5_0 /E convert /Fh feed_generated\same.h /Vn sameShader gpu_feed.hlsl || exit /b 1
 for %%i in (convert bake) do fxc /nologo /T cs_5_0 /E %%i /Fh feed_generated\%%i.h /Vn %%iShader gpu_feed.hlsl || exit /b 1

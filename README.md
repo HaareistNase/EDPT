@@ -1,25 +1,28 @@
-# EDPT v0.62 · Licht und Schatten für Elite Dangerous Odyssey
+# EDPT v0.63 · Licht und Schatten für Elite Dangerous Odyssey
 
 **EDPT ist ein experimenteller Hybridrenderer für Windows x64.** Er nutzt die Szene, die Elite gerade für deine Kamera vorbereitet, und berechnet die Beleuchtung vieler Oberflächen auf der Grafikkarte neu. Dazu kombiniert er die DirectX-11-Ausgabe des Spiels mit DirectX 12 und hardwarebeschleunigtem Raytracing (DXR). Du kannst im laufenden Spiel mit **Strg+F6** zwischen der normalen Darstellung und EDPT wechseln.
 
-## EDPT v0.62 – Atmosphäre und HUD auf Planeten
+## NVIDIA-Optionen und gespeicherte Rendererwahl
 
-- EDPT übernimmt die atmosphärische Streuung nach dem letzten Streudurchgang. So bleiben Himmel und Umgebungslicht auf Planeten erhalten.
-- Elite zeichnet Visierreflexionen und Instrumente anschließend über das DX12-Bild. Die HUD-Erkennung berücksichtigt auch das SRV.
-- Für weit entfernte Flächen und fehlende Geometrietreffer nutzt EDPT bei vollständiger Geländeaufnahme das Originalbild, um schwarze Streifen am Horizont zu vermeiden.
+- Strg+F5 bietet DLAA, DLSS Super Resolution, Ray Reconstruction, Frame Generation und Reflex auf unterstützter Hardware. Zum Einstieg empfehlen wir DLAA und Reflex. Bei unseren Tests blieb die Kamera ruhig. DLSS und Ray Reconstruction zeigten teils sichtbare Qualitätsverluste.
+- **Frame Generation ist experimentell.** Beim letzten 4K-Test in Elite kamen 0 von 160 Zwischenbildern zur Ausgabe. Verspätete Ergebnisse werden verworfen. Für den Test den randlosen Fenstermodus nutzen und VSync ausschalten.
+- Menü und Strg+F6 speichern die Rendererwahl. Ohne gespeicherte Wahl startet DX11. Karten und FSS ändern die Auswahl nicht.
+- Strg+F11 protokolliert Reflex und die Frame-Ausgabe in EDPT-fg063.tsv. Eine dünne dunkle Linie über dem Horizont ist noch offen.
 
-## Installation von EDPT v0.62
+Bei beendetem Spiel die vier DLLs aus der ZIP neben EliteDangerous64.exe installieren. Vorhandene Dateien vorher außerhalb des Spielordners sichern.
 
-Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.62/EDPT-0.62-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
+## Installation von EDPT v0.63
 
-1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.62/EDPT-0.62-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.62-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
+Du brauchst Elite Dangerous Odyssey auf Windows x64, eine Grafikkarte mit DXR und Shader Model 6.5 sowie einen passenden Treiber. Verwende den [Windows-Download](https://github.com/HaareistNase/EDPT/releases/download/v0.63/EDPT-0.63-win64.zip). Die automatisch erzeugten Quellarchive enthalten keine fertige DLL.
+
+1. Beende Elite und den Launcher. Lade die ZIP und die [Prüfsumme](https://github.com/HaareistNase/EDPT/releases/download/v0.63/EDPT-0.63-win64.zip.sha256) herunter. Vergleiche in PowerShell im Downloadordner `Get-FileHash .\EDPT-0.63-win64.zip -Algorithm SHA256` mit der Prüfsumme. Entpacke die ZIP bei Übereinstimmung.
 2. Öffne in Steam die lokalen Dateien von Elite Dangerous und darin `Products\elite-dangerous-odyssey-64`. Bei anderen Bibliotheken oder Launchern suche den Ordner mit **EliteDangerous64.exe**.
-3. Sichere eine vorhandene `dxgi.dll` außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere ausschließlich die neue **dxgi.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
+3. Sichere vorhandene gleichnamige DLLs außerhalb des Spielordners. Verwende nur eine DXGI-Erweiterung gleichzeitig. Kopiere **dxgi.dll**, **nvngx_dlss.dll**, **nvngx_dlssd.dll** und **nvngx_dlssg.dll** neben **EliteDangerous64.exe**. Beispiel für eine Steam-Bibliothek auf D
 
    `D:\Games\Steam\steamapps\common\Elite Dangerous\Products\elite-dangerous-odyssey-64\dxgi.dll`
 
 4. Starte Odyssey und öffne mit **Strg+F5** die Grafikoptionen. Wähle **Pathtracing** und drücke **Enter**, um EDPT zu aktivieren. Der Eintrag **Statusbalken** zeigt auf Wunsch den Betriebszustand oben links an.
-5. Für Updates wiederhole die Schritte mit der neuen DLL. Zur Deinstallation beende Spiel und Launcher, entferne die EDPT-DLL und stelle gegebenenfalls die vorherige DLL wieder her. Berichte kannst du separat löschen. Ändere keine Windows-Systemdateien.
+5. Für Updates wiederhole die Schritte mit den neuen DLLs. Zur Deinstallation beende Spiel und Launcher, entferne die vier installierten DLLs und stelle gesicherte Originale wieder her. Berichte kannst du separat löschen. Ändere keine Windows-Systemdateien.
 
 ## Was sieht man davon?
 
@@ -50,7 +53,7 @@ Elite bestimmt weiterhin, welche Objekte es zum Zeichnen einreicht. EDPT kennt n
 
 **Strg+F5** öffnet und schließt das Menü. Wähle mit **↑ / ↓** eine Zeile und ändere den Wert mit **← / →** oder **Enter**. Das Menü pausiert Elite nicht. Das Spiel kann dieselben Tasten ebenfalls auswerten. Bei Fokusverlust schließt sich das Menü.
 
-**Strg+F6** funktioniert auch bei geschlossenem Menü. EDPT startet wie bisher mit DX11. Die übrigen fünf Einstellungen speichert EDPT unter `%LOCALAPPDATA%\EDPT.ini` im Abschnitt `[Display]`. Bestehende Werte bleiben gültig. Für Ambient Occlusion bedeutet `CockpitAO=0` aus, `1` nur Cockpit und `2` Fullscreen. Ohne Schreibzugriff bleiben Änderungen nur für die Sitzung erhalten. Um die Standardwerte wiederherzustellen, beende das Spiel und lösche die EDPT.ini.
+**Strg+F6** funktioniert auch bei geschlossenem Menü. Ohne gespeicherte Wahl startet DX11. Die Einstellungen einschließlich der Rendererwahl (DX12=0 oder 1) speichert EDPT unter `%LOCALAPPDATA%\EDPT.ini` im Abschnitt `[Display]`. Bestehende Werte bleiben gültig. Für Ambient Occlusion bedeutet `CockpitAO=0` aus, `1` nur Cockpit und `2` Fullscreen. Ohne Schreibzugriff bleiben Änderungen nur für die Sitzung erhalten. Um die Standardwerte wiederherzustellen, beende das Spiel und lösche die EDPT.ini.
 
 - **Strg+F6** wechselt zwischen der normalen DX11-Darstellung und EDPT. Das Spiel startet in DX11. Nach dem Wechsel zu EDPT gibt es keinen automatischen Rücksprung bei einem Fehler. Für den FSS-Scanner und erkannte Galaxie-, System- und Orrery-Karten verwendet EDPT vorübergehend DX11, auch aus den Carrier-Diensten. Beim Schließen gilt wieder die vorherige Auswahl. Beim Öffnen des linken oder rechten Cockpitmenüs bleibt DX12 aktiv, wenn du EDPT gewählt hast.
 - **Ambient Occlusion** zeigt bei aktiven Statusbalken einen goldenen Balken für den Cockpit-Pass und zwei für Fullscreen.
@@ -82,7 +85,7 @@ EDPT ist ein unabhängiges experimentelles Projekt. Elite Dangerous Odyssey und 
 
 Drücke **Strg+F11** einmal, während der Fehler sichtbar ist und das Spiel den Fokus hat. Halten erzeugt keine Serie. Suche neben EliteDangerous64.exe nach `EDPT-bug-JJJJMMTT-HHMMSS-mmm.log` (UTC). Falls dort kein Schreiben möglich ist, prüfe `%TEMP%`. Ohne Schreibrechte an beiden Orten entsteht keine Datei.
 
-Bei aktiver EDPT-Ausgabe misst die Diagnose zusätzlich 160 Bilder. Die GPU-Zeiten stehen neben der Spiel-EXE in `EDPT-main061.tsv` und `EDPT-ao060.tsv`. Die Messung kann ohne Schreibrechte oder bei einem vorzeitigen Spielende fehlen. Die Dateien bleiben lokal. Es gibt keinen automatischen Upload und keinen automatischen Crashdump. Die alte Testbezeichnung in der Kopfzeile des Fehlerberichts ist kein Versionsnachweis. Die Tastenerkennung bleibt aktiv. Bei einem stehenden Bild kann die Taste funktionieren, solange das Spiel die Bildausgabe noch aufruft. Nach einem Prozessabsturz oder bei vollständig blockiertem Renderthread ist kein nachträglicher Bericht möglich.
+Bei aktiver EDPT-Ausgabe misst die Diagnose zusätzlich 160 Bilder. Die GPU-Zeiten stehen neben der Spiel-EXE in `EDPT-main061.tsv`, `EDPT-ao060.tsv` und `EDPT-fg063.tsv`. Die Messung kann ohne Schreibrechte oder bei einem vorzeitigen Spielende fehlen. Die Dateien bleiben lokal. Es gibt keinen automatischen Upload und keinen automatischen Crashdump. Die alte Testbezeichnung in der Kopfzeile des Fehlerberichts ist kein Versionsnachweis. Die Tastenerkennung bleibt aktiv. Bei einem stehenden Bild kann die Taste funktionieren, solange das Spiel die Bildausgabe noch aufruft. Nach einem Prozessabsturz oder bei vollständig blockiertem Renderthread ist kein nachträglicher Bericht möglich.
 
 Der Bericht enthält je nach Verfügbarkeit Ausgabeformat, Auflösung, GPU-Kennung, Speicherbudget, Rendererwahl, Schalter und Gerätefehler. Bei aktiver DX12-Sitzung kommen Geometrie, Lichtquellen und Verarbeitungsstand hinzu. `state` bedeutet 0 wartend, 1 Geometrie, 2 beleuchtet, 3 Overlay oder 4 verworfen. `post` zeigt den Fortschritt der Nachbearbeitung. `reject` ist bei einem verworfenen Bild relevant. `aa` bezeichnet die Auswahl und `aaApplied` die tatsächliche Anwendung.
 
@@ -90,4 +93,4 @@ Prüfe den Inhalt vor der Weitergabe. Füge bei einem [GitHub-Issue](https://git
 
 ## Quellen und Entwicklung
 
-Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.62/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.62/BUILD.md).
+Die DXGI- und D3D11-Integration basiert auf [EDPE von filispeen](https://github.com/filispeen/EDPE). EDPT ergänzt die Szenenerfassung, DXR-Beleuchtung und Bildausgabe. Siehe [Komponenten und Lizenzen](https://github.com/HaareistNase/EDPT/blob/v0.63/THIRD_PARTY_NOTICES.md) und [Build und Tests](https://github.com/HaareistNase/EDPT/blob/v0.63/BUILD.md).

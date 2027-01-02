@@ -15,11 +15,21 @@ static void bugReport(IDXGISwapChain* chain,const DXGI_SWAP_CHAIN_DESC& sc,Route
   DWORD len=GetTempPathW(1024,path);if(!len||len>=900)return;
   wcscat_s(path,name);if(_wfopen_s(&f,path,L"wbx"))return;
  }
- fprintf(f,"EDPT post-v0.55 cockpit test | manual snapshot UTC %04u-%02u-%02u %02u:%02u:%02u\n",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);
+ fprintf(f,"EDPT 0.63 early FG | manual snapshot UTC %04u-%02u-%02u %02u:%02u:%02u\n",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);
  fprintf(f,"output=%ux%u format=%u windowed=%u buffers=%u samples=%u flags=%08x\n",
   sc.BufferDesc.Width,sc.BufferDesc.Height,unsigned(sc.BufferDesc.Format),unsigned(sc.Windowed),sc.BufferCount,sc.SampleDesc.Count,sc.Flags);
  fprintf(f,"route=%s manualDX11=%d navigationMap=%d failedDX12=%d session=%d aa=%d reduced=%d ambient=%d status=%d\n",
   native?"DX11":"DX12",choice.manualDX11,map,failedDX12,r!=nullptr,aaEnabled,lightModes.reduced,lightModes.ambient,showStatus);
+#ifndef PRESENTER_TEST
+ {
+  feed::reportReflexScene(f);
+  auto& mgr=edpe::LatencyManager::instance();
+  auto t=mgr.queryTelemetry();
+  fprintf(f,"Reflex requested=%d backend=%d available=%d active=%d mode=%d vendorSleep=%d timingsValid=%d pipelineMs=%.3f queueMs=%.3f gpuMs=%.3f\n",
+    hud.nvReflex,int(t.activeBackend),t.available,t.active,int(t.activeMode),mgr.lastDecision().runVendorSleep,
+    t.hasDriverTimingBreakdown,t.totalPipelineLatencyMs,t.driverQueueMs,t.gpuRenderMs);
+ }
+#endif
  fprintf(f,"docked=%d services=%d nativeServices=%d cockpitAO=%d aoPass=%d\n",
   dockedActive(),stationServicesActive(),output&&output->nativeServices,cockpitAO,r&&r->r.cockpitApplied);
  fprintf(f,"lastGPUError=%08lx line=%d\n",static_cast<unsigned long>(lastFailure),failureLine);
@@ -37,6 +47,8 @@ static void bugReport(IDXGISwapChain* chain,const DXGI_SWAP_CHAIN_DESC& sc,Route
  if(r&&!r->compareNative){
   auto& rt=r->r;
   fprintf(f,"atmos062 scatter=%u terrainBatch=%u terrainReady=%d planetReady=%d\n",r->scatterCount,unsigned(rt.planet.batch),rt.planet.terrainReady,rt.planet.ready);
+  fprintf(f,"NVIDIA request=%u rr=%d fg=%d running=%d input=%ux%u reset=%d status=%s fgStatus=%s\n",
+   nvidiaMode(),nvidiaRR(),nvidiaFG(),rt.renderer.nv.running,rt.renderer.nv.ngx.w,rt.renderer.nv.ngx.h,rt.renderer.nv.reset,rt.renderer.nv.ngx.status,rt.fg.status);
   fprintf(f,"environment=%d headlight=%d\n",rt.hasEnvironment,rt.hasHeadlight);
   auto file=r->rejection.file_name();
   if(auto p=strrchr(file,'\\'))file=p+1;

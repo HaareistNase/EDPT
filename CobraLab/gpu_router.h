@@ -8,6 +8,7 @@ namespace feed {
 // One per immediate context. Bindings are sampled at transitions, not per vertex.
 struct Router {
  Runtime& r;
+
  bool (*servicesFocus)() noexcept=nullptr;
  bool serviceClear=false;
  enum State { waiting,geometry,lit,overlay,rejected } state=waiting;
@@ -185,6 +186,7 @@ struct Router {
    if(src.Format!=DXGI_FORMAT_R11G11B10_FLOAT||!ready())return reject();
    r.trace(surfaces[3].Get());
   }
+  if(!i&&r.allowFG)r.fg.snapshot(r.c.Get(),surfaces[3].Get());
   if(i<5)post.levels[i]=target;
   post.last=target;++post.step;
  }
@@ -243,11 +245,13 @@ struct Router {
  }
  template<class Draw> void draw(UINT vertices,UINT instances,Draw original,UINT first=0,UINT start=0,INT baseVertex=0){
   if(compareNative){original();return;}
+
   if(state==overlay&&!hdr&&post.step<11&&instances==1&&
      vertices==(post.step<9?6u:post.step==9?3u:4u))observePost(vertices);
   if(post.step||nativeHud){
    if(nativeHud&&hdr&&!post.step)++lateDraws;
-   original();return;
+   original();
+   return;
   }
   if(state==geometry&&mainPass){
    if(vertices==3&&instances==1&&boundPhase(r.c.Get())==Phase::screen){

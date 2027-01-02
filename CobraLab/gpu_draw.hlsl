@@ -7,7 +7,7 @@ Texture2D<float3> emission : register(t5);
 Texture2D<uint4> records : register(t6);
 Texture2D<float3> beforeFlare : register(t15);
 Texture2D<float3> afterFlare : register(t16);
-cbuffer LayerFlags : register(b0) { uint activeLayers;  };
+cbuffer LayerFlags : register(b0) { uint activeLayers; uint nvW,nvH,nvRR,nvReset,nvOnlyFG;  };
 Texture2D<float3> envBefore:register(t22);
 Texture2D<float3> envAfter:register(t23);
 Texture2D<float3> headBefore:register(t19);
@@ -78,9 +78,36 @@ float3 reflectedTerrain(float3 R,float rough,float focal,uint2 size){
 }
 #endif
 
+#ifdef NV_TRACE
+RWTexture2D<float4> nvColor:register(u1);
+RWTexture2D<float> nvDepth:register(u2);
+RWTexture2D<float4> nvDiff:register(u4);
+RWTexture2D<float4> nvSpec:register(u5);
+RWTexture2D<float4> nvNormal:register(u6);
+RWTexture2D<float> nvDist:register(u7);
+RWTexture2D<uint> nvLuma:register(u8);
+void storeNV(uint2 q,float3 col,float depth,float3 diffuse,float3 spec,float3 n,float rough,float dist){
+ col=all(isfinite(col))?clamp(col,0,65504):0;
+ if(nvOnlyFG)image[q]=float4(col,1);
+ else nvColor[q]=float4(col,1);
+ nvLuma[q]=uint(1024*log2(1+dot(col,float3(.2126,.7152,.0722))));
+ nvDepth[q]=depth;
+ if(nvRR){
+  nvDiff[q]=float4(saturate(diffuse),1);
+  nvSpec[q]=float4(saturate(spec),1);
+  nvNormal[q]=float4(n,saturate(rough));
+  nvDist[q]=dist;
+ }
+}
+#endif
 [numthreads(8,8,1)]
 void main(uint2 p : SV_DispatchThreadID) {
     uint2 extent;image.GetDimensions(extent.x,extent.y);
+#ifdef NV_TRACE
+    uint2 q=p;
+    if(any(q>=uint2(nvW,nvH)))return;
+    p=min(extent-1,uint2((q+.5)*float2(extent)/float2(nvW,nvH)));
+#endif
     if(any(p>=extent))return;
     float2 samplePos=float2(p)+.5;
 
@@ -103,7 +130,11 @@ void main(uint2 p : SV_DispatchThreadID) {
             float3 delta=afterFlare[p]-beforeFlare[p];
             if(all(isfinite(delta)))rgb+=max(0,delta);
         }
+#ifdef NV_TRACE
+        storeNV(q,rgb,0,0,0,float3(0,0,-1),1,0);
+#else
         image[p]=float4(rgb,0);
+#endif
 
         return;
     }
@@ -268,7 +299,11 @@ void main(uint2 p : SV_DispatchThreadID) {
     // Native far terrain can write the G-buffer outside the traced mesh.
     // Use the resolved HDR sample only with a complete terrain snapshot.
     [branch] if((activeLayers&68)==68 && (!visible || !bound || ray.TMax>500.0)){
+#ifdef NV_TRACE
+        storeNV(q,originalPlanet.rgb,0,0,0,float3(0,0,-1),1,0);
+#else
         image[p]=float4(originalPlanet.rgb,0);
+#endif
         return;
     }
 #endif
@@ -350,7 +385,24 @@ void main(uint2 p : SV_DispatchThreadID) {
         float3 flareDelta=afterFlare[p]-beforeFlare[p];
         radiance+=all(isfinite(flareDelta)) ? max(0,flareDelta) : 0;
     }
+#ifdef NV_TRACE
+    float3 nvN=float3(0,0,-1);
+    float dist=0;
+    bool valid=visible&&bound&&surface;
+    if(nvRR&&valid){
+        nvN=shadingNormal(p,-safeUnit(ray.Direction));
+        if(mat.roughness<.65 && any(mat.f0>.01)){
+            RayDesc refl={ray.Direction*ray.TMax+nvN*.003,.003,reflect(safeUnit(ray.Direction),nvN),500};
+            RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+            rq.TraceRayInline(world,0,255,refl);
+            while(rq.Proceed()){}
+            dist=rq.CommittedStatus()==COMMITTED_TRIANGLE_HIT?rq.CommittedRayT():500;
+        }
+    }
+    storeNV(q,radiance,valid?saturate(.025/ray.TMax):0,valid?mat.diffuse:0,valid?mat.f0:0,nvN,valid?mat.roughness:1,dist);
+#else
     image[p]=float4(radiance,vis);
+#endif
 
 #elif defined(SPEC_AUDIT)
     image[p]=float4(bound?saturate(mat.f0):specular[p].rgb,1);

@@ -64,6 +64,17 @@ int main(int argc,char** argv){
   return expect(false,suppressed)&&ok;
  };
  if(argc==2){
+  if(!strcmp(argv[1],"dxon")){
+   if(!expect(false,false)||!choice.manualDX11||!menu())return 71;
+   menuKey=VK_RETURN;
+   return expect(false,true)&&!choice.manualDX11?0:72;
+  }
+  if(!strcmp(argv[1],"dxoff")){
+   if(!expect(false,false)||choice.manualDX11||sceneFixture())return 73;
+   feed::startupSceneReady=true;
+   if(!expect(false,true)||!sceneFixture()||choice.manualDX11)return 74;
+   return expect(true,false)&&choice.manualDX11?0:75;
+  }
   if(!expect(false,false))return 23;
   if(!strncmp(argv[1],"ao",2)){
    const unsigned wasOn=argv[1][2]-'0';
@@ -78,9 +89,19 @@ int main(int argc,char** argv){
    settingsKeys=testAOKey=false;
    if(!menu()||!hud.open)return 51;
    for(int i=1;i<=5;i++)if(!tap(VK_DOWN)||!tap(VK_RETURN))return 52;
+   if(nvidiaMode()||nvidiaRR()||nvidiaFG())return 61;
+   if(!tap(VK_DOWN)||!tap(VK_LEFT)||nvidiaMode()!=4||!tap(VK_RIGHT)||nvidiaMode())return 62;
+   if(!tap(VK_RIGHT)||nvidiaMode()!=2||!tap(VK_DOWN)||!tap(VK_RETURN)||nvidiaMode()!=1)return 63;
+   if(!tap(VK_UP)||!tap(VK_RIGHT)||nvidiaMode()!=2||!tap(VK_RIGHT)||nvidiaMode()!=3)return 67;
+   if(!tap(VK_DOWN)||!tap(VK_RETURN)||nvidiaMode()!=1||!tap(VK_RETURN)||nvidiaMode())return 68;
+   if(!tap(VK_DOWN)||!tap(VK_RIGHT)||!nvidiaRR()||nvidiaFG()||nvidiaMode())return 64;
+   if(!tap(VK_UP)||!tap(VK_RETURN)||nvidiaMode()!=1||!nvidiaRR()||!tap(VK_DOWN))return 69;
+   if(!tap(VK_DOWN)||!tap(VK_RETURN)||!nvidiaRR()||!nvidiaFG())return 65;
+   if(!tap(VK_DOWN)||!tap(VK_RETURN)||!nvidiaReflex())return 70;
    if(!menu()||hud.open)return 53;
    if(!expect(false,false)||!expect(false,false)||lightModes.ambient||!cockpitAO)return 25;
   }else if(lightModes.ambient||!cockpitAO||!choice.manualDX11)return 26;
+  if(nvidiaMode()!=1||!nvidiaRR()||!nvidiaFG()||!nvidiaReflex())return 66;
   return aaEnabled||lightModes.reduced||!showStatus?27:0;
  }
  // Only verified frames should reach Present after selecting DX12.
@@ -101,9 +122,9 @@ int main(int argc,char** argv){
   }
   fclose(f);ctx->Unmap(staging.Get(),0);
  }
- if(!hud.paint(888,764,false,999,true,false,true,lightModes,2,true)||hud.pixels.size()!=888*764)return 56;
+ if(!hud.paint(888,2*SettingsHud::H,false,999,true,false,true,lightModes,2,true)||hud.pixels.size()!=888*2*SettingsHud::H)return 56;
  if(hud.input(false,aaEnabled,lightModes,cockpitAO,showStatus)||hud.open||!menu())return 57;
- if(!tap(VK_UP)||hud.row!=5||!tap(VK_DOWN)||hud.row!=0)return 58;
+ if(!tap(VK_UP)||hud.row!=SettingsHud::count-1||!tap(VK_DOWN)||hud.row!=0)return 58;
  menuKey=VK_RETURN;
  if(!expect(false,true)||!sceneFixture()||choice.manualDX11)return 1;
  menuKey=0;

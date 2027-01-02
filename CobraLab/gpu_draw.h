@@ -2,6 +2,7 @@
 #include "triangle_material.h"
 #include <fstream>
 #include "gpu_times.h"
+#include "nv_trace.h"
 #if defined(COBRA_FEED_STARTUP) || defined(COBRA_FEED_EMBED)
 #include "feed_generated/station.h"
 #include "feed_generated/foot.h"
@@ -15,6 +16,7 @@ namespace feed {
  };
 struct Renderer {
  FrameTimes frames;
+ NvTrace nv;
  static constexpr UINT rowsPerBlock=1024,block=rowsPerBlock*Stream::width*3;
  static_assert(block/3==4194304);
  static constexpr UINT maxBlocks=(EDPT_MAX_ROWS*Stream::width+block-1)/block;
@@ -98,7 +100,7 @@ struct Renderer {
   bottom.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
   top.ScratchAccelerationStructureData=bottom.ScratchAccelerationStructureData+bottomBytes;
   D3D12_HEAP_PROPERTIES h{};h.Type=D3D12_HEAP_TYPE_DEFAULT;
-  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,21,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,30,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
   GPU(d->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
   // stationShader (LIT) does not reference t12. Preserve its descriptor slot.
   auto cpu=heap->GetCPUDescriptorHandleForHeapStart();
@@ -119,10 +121,10 @@ struct Renderer {
    d->CreateShaderResourceView(envBefore.resource.Get(),nullptr,cpu);cpu.ptr+=step;
    d->CreateShaderResourceView(envAfter.resource.Get(),nullptr,cpu);cpu.ptr+=step;
   }else throw std::logic_error("full scene required");
-  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,9,15,0,12}};
+  D3D12_DESCRIPTOR_RANGE ranges[]={{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,10,1,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,12,0,10},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,0,0,11},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,9,15,0,12},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,9,1,0,21}};
   D3D12_ROOT_PARAMETER params[4]{};
   params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
-  params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={4,ranges};
+  params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[1].DescriptorTable={5,ranges};
   params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
   params[2].Descriptor.ShaderRegister=11;
   D3D12_STATIC_SAMPLER_DESC samp{};
@@ -133,7 +135,7 @@ struct Renderer {
   auto& clamp=samplers[1];clamp.ShaderRegister=1;
   clamp.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
   clamp.AddressU=clamp.AddressV=clamp.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-  params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[3].Constants={0,0,1};
+  params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[3].Constants={0,0,6};
   D3D12_ROOT_SIGNATURE_DESC rd{4,params,2,samplers};ComPtr<ID3DBlob> blob;
   GPU(D3D12SerializeRootSignature(&rd,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr));
   GPU(d->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)));
@@ -190,6 +192,8 @@ struct Renderer {
   l->BuildRaytracingAccelerationStructure(&top,0,nullptr);l->ResourceBarrier(1,&fence);
   }
   frames.stamp(l,2);
+  bool useNV=nv.begin(device.Get(),root.Get(),heap.Get(),layers);
+  auto bind=[&](){
   l->SetComputeRootSignature(root.Get());
   l->SetPipelineState(pipelineFor(layers));
   l->SetDescriptorHeaps(1,heap.GetAddressOf());
@@ -197,8 +201,13 @@ struct Renderer {
   l->SetComputeRootShaderResourceView(0,tlas->GetGPUVirtualAddress());
   l->SetComputeRootDescriptorTable(1,heap->GetGPUDescriptorHandleForHeapStart());
   l->SetComputeRootShaderResourceView(2,positions->GetGPUVirtualAddress());
+  };
+  bind();
   transition(hdr.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-  l->Dispatch(dispatchWidth,dispatchHeight,1);
+  if(!useNV||!nv.render(l,layers,hdr.Get(),transition)){
+   if(useNV)bind();
+   l->Dispatch(dispatchWidth,dispatchHeight,1);
+  }
   transition(hdr.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
   frames.stamp(l,3);
   transition(positions.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
